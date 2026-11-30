@@ -42,6 +42,7 @@ pub fn run() {
             link::link_finish,
             link_ipv4::link_ipv4_probe,
             link_ipv4::link_ipv4_dhcp,
+            link_ipv4::dhcp_subnet_plan,
             link_ipv4::link_ipv4_propose,
             link_ipv4::link_ipv4_temp_add,
             link_ipv4::link_ipv4_temp_remove,

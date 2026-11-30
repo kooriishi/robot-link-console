@@ -994,3 +994,9 @@ html[data-theme] .temp-address-strip .current-badge { margin-left: 8px; }
 html[data-theme] .temp-dialog-text { margin: 4px 0 8px; font-size: 14px; line-height: 1.6; color: var(--a-ink); }
 html[data-theme="dark"] .wizard-step.done .wizard-icon { color: #30d158; }
 html[data-theme="dark"] .wizard-step.fail .wizard-icon, html[data-theme="dark"] .wizard-step.fail .wizard-copy small { color: #ff6961; }
+
+/* ---------- 0.8.5: DHCP subnet confirmation, target edit ---------- */
+html[data-theme] .dhcp-taken { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 2px; }
+html[data-theme] .dhcp-taken .info-row span { font-family: var(--a-mono, ui-monospace, monospace); font-size: 12px; }
+html[data-theme] .target-summary .icon-button + .icon-button { margin-left: -6px; }
+html[data-theme] .dhcp-taken > .small-muted { align-self: flex-start; margin-bottom: 2px; }

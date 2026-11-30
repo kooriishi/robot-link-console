@@ -441,6 +441,7 @@ pub fn link_ipv4_dhcp(
     state: State<'_, AppState>,
     target_id: String,
     link_local: String,
+    cidr: String,
 ) -> Result<DhcpOutcome, String> {
     let (via, ip, interface) = link_target(&state, &target_id, &link_local)?;
     let fail = |reason: String| {
@@ -457,8 +458,15 @@ pub fn link_ipv4_dhcp(
         .map(|(_, ip, p)| (ip, p))
         .collect();
     taken.extend(port.nets.iter().map(|(_, ip, p)| (*ip, *p)));
-    let Some((server, prefix)) = pick_dhcp_subnet(&taken) else {
-        return fail("找不到一个和本机、机器人都不重叠的网段".into());
+    // The user confirmed this subnet; check it again against what is in use right now.
+    let pc_own: Vec<(Ipv4Addr, u8)> = pc_addresses()
+        .into_iter()
+        .filter(|(dev, _, _)| *dev == interface)
+        .map(|(_, ip, p)| (ip, p))
+        .collect();
+    let (server, prefix) = match check_dhcp_cidr(&cidr, &taken, &pc_own) {
+        Ok(v) => v,
+        Err(e) => return fail(e),
     };
     let wanted = format!("{server}/{prefix}");
     emit(
@@ -513,6 +521,122 @@ pub fn link_ipv4_dhcp(
         cidr: None,
         server: Some(server_cidr),
         reason: Some(reason),
+    })
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TakenNet {
+    pub cidr: String,
+    /// "本机 enp3s0" / "机器人 enp7s0"
+    pub owner: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DhcpPlan {
+    pub interface: String,
+    /// Address this PC would take as DHCP server, x.y.z.1/24.
+    pub suggested: Option<String>,
+    /// Subnets in use on this PC and on the robot, which the DHCP subnet must not overlap.
+    pub taken: Vec<TakenNet>,
+}
+
+fn is_private(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168)
+}
+
+/// Validates the DHCP server address the user confirmed: a private x.y.z.n/24 (the DHCP pool is
+/// .10–.200 of that /24) that overlaps nothing in `taken`. An address already on this PC port in
+/// the same /24 (`pc_own`) is fine: that is the server address being reused.
+pub fn check_dhcp_cidr(
+    cidr: &str,
+    taken: &[(Ipv4Addr, u8)],
+    pc_own: &[(Ipv4Addr, u8)],
+) -> Result<(Ipv4Addr, u8), String> {
+    let (ip, prefix) = parse_cidr(cidr).ok_or("网段格式应为 192.168.81.1/24")?;
+    if prefix != 24 {
+        return Err("直连 DHCP 只支持 /24 网段".into());
+    }
+    if !is_private(ip) {
+        return Err("请使用私有网段（10.x、172.16–31.x、192.168.x）".into());
+    }
+    let host = ip.octets()[3];
+    if host == 0 || host == 255 || (10..=200).contains(&host) {
+        return Err("本机地址的最后一位请用 1–9 或 201–254（10–200 留给分配给机器人）".into());
+    }
+    for (t, tp) in taken {
+        if overlaps(ip, prefix, *t, *tp) && !pc_own.contains(&(*t, *tp)) {
+            return Err(format!("{ip}/{prefix} 和正在使用的 {t}/{tp} 重叠"));
+        }
+    }
+    Ok((ip, prefix))
+}
+
+fn taken_nets(pc: &[(String, Ipv4Addr, u8)], robot: &[(String, Ipv4Addr, u8)]) -> Vec<TakenNet> {
+    let mut out: Vec<TakenNet> = Vec::new();
+    let mut push = |owner: String, ip: Ipv4Addr, p: u8| {
+        if ip.is_loopback() {
+            return;
+        }
+        let net = Ipv4Addr::from(u32::from(ip) & mask(p));
+        let cidr = format!("{net}/{p}");
+        if let Some(entry) = out.iter_mut().find(|t| t.cidr == cidr) {
+            if !entry.owner.contains(&owner) {
+                entry.owner = format!("{}、{owner}", entry.owner);
+            }
+        } else {
+            out.push(TakenNet { cidr, owner });
+        }
+    };
+    for (dev, ip, p) in pc {
+        push(format!("本机 {dev}"), *ip, *p);
+    }
+    for (dev, ip, p) in robot {
+        push(format!("机器人 {dev}"), *ip, *p);
+    }
+    out
+}
+
+/// Before direct DHCP starts: suggest a subnet (the user's last choice when it is still free) and
+/// list what is in use, so the user can confirm or pick another one.
+#[tauri::command(async)]
+pub fn dhcp_subnet_plan(
+    state: State<'_, AppState>,
+    interface: String,
+    target_id: Option<String>,
+    link_local: Option<String>,
+    preferred: Option<String>,
+) -> Result<DhcpPlan, String> {
+    validate_ifname(&interface)?;
+    let pc: Vec<_> = pc_addresses()
+        .into_iter()
+        .filter(|(_, ip, _)| !ip.is_loopback())
+        .collect();
+    let robot = match (target_id, link_local) {
+        (Some(id), Some(ll)) => {
+            let (via, ip, _) = link_target(&state, &id, &ll)?;
+            read_port(&state, &via, ip)?.nets
+        }
+        _ => Vec::new(),
+    };
+    let mut taken: Vec<(Ipv4Addr, u8)> = pc.iter().map(|(_, ip, p)| (*ip, *p)).collect();
+    taken.extend(robot.iter().map(|(_, ip, p)| (*ip, *p)));
+    let pc_own: Vec<(Ipv4Addr, u8)> = pc
+        .iter()
+        .filter(|(dev, _, _)| *dev == interface)
+        .map(|(_, ip, p)| (*ip, *p))
+        .collect();
+    let suggested = preferred
+        .as_deref()
+        .and_then(|c| check_dhcp_cidr(c, &taken, &pc_own).ok())
+        .or_else(|| pick_dhcp_subnet(&taken))
+        .map(|(ip, p)| format!("{ip}/{p}"));
+    Ok(DhcpPlan {
+        interface,
+        suggested,
+        taken: taken_nets(&pc, &robot),
     })
 }
 
@@ -1124,5 +1248,42 @@ mod tests {
             Ipv4Addr::new(10, 9, 9, 9),
             24
         ));
+    }
+
+    #[test]
+    fn dhcp_cidr_checks() {
+        let taken = [
+            (Ipv4Addr::new(192, 168, 77, 1), 24),
+            (Ipv4Addr::new(10, 0, 0, 0), 8),
+        ];
+        assert_eq!(
+            check_dhcp_cidr("192.168.81.1/24", &taken, &[]),
+            Ok((Ipv4Addr::new(192, 168, 81, 1), 24))
+        );
+        assert!(check_dhcp_cidr("192.168.77.5/24", &taken, &[])
+            .unwrap_err()
+            .contains("重叠"));
+        // Reusing the address already on this PC port is fine.
+        assert!(check_dhcp_cidr("192.168.77.1/24", &taken, &[taken[0]]).is_ok());
+        assert!(check_dhcp_cidr("10.5.5.1/24", &taken, &[]).is_err());
+        assert!(check_dhcp_cidr("8.8.8.1/24", &[], &[]).is_err());
+        assert!(check_dhcp_cidr("192.168.81.1/16", &[], &[]).is_err());
+        assert!(check_dhcp_cidr("192.168.81.50/24", &[], &[]).is_err());
+        assert!(check_dhcp_cidr("192.168.81.254/24", &[], &[]).is_ok());
+        assert!(check_dhcp_cidr("garbage", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn taken_nets_merge_owners() {
+        let pc = vec![
+            ("enp3s0".to_string(), Ipv4Addr::new(192, 168, 77, 1), 24),
+            ("wlp2s0".to_string(), Ipv4Addr::new(192, 168, 11, 23), 24),
+            ("lo".to_string(), Ipv4Addr::new(127, 0, 0, 1), 8),
+        ];
+        let robot = vec![("enp7s0".to_string(), Ipv4Addr::new(192, 168, 11, 50), 24)];
+        let nets = taken_nets(&pc, &robot);
+        assert_eq!(nets.len(), 2);
+        assert_eq!(nets[0].cidr, "192.168.77.0/24");
+        assert_eq!(nets[1].owner, "本机 wlp2s0、机器人 enp7s0");
     }
 }

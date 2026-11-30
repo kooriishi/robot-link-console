@@ -160,6 +160,13 @@ pub fn save_target(state: State<'_, AppState>, draft: TargetDraft) -> Result<Tar
         link: previous.as_ref().and_then(|t| t.link.clone()),
     };
     if let Some(existing) = targets.iter_mut().find(|t| t.id == target.id) {
+        // Edited address/login: the open SSH channel belongs to the old one.
+        if existing.host != target.host
+            || existing.port != target.port
+            || existing.username != target.username
+        {
+            ssh::drop_channel(&state, existing);
+        }
         *existing = target.clone();
     } else {
         if targets.iter().any(|t| {
