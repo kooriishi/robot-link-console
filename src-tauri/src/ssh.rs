@@ -334,7 +334,7 @@ pub fn ensure_pinned(state: &AppState, target: &Target) -> Result<(), String> {
     Ok(())
 }
 
-fn control_socket(state: &AppState, target: &Target) -> std::path::PathBuf {
+pub(crate) fn control_socket(state: &AppState, target: &Target) -> std::path::PathBuf {
     state
         .config_dir
         .join(format!("cm-{}", safe_socket_key(target)))

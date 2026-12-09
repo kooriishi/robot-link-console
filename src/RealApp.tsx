@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import type { Terminal as XTerminal } from '@xterm/xterm'
@@ -6,55 +6,36 @@ import type { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './real-app.css'
 import { DesktopPage } from './DesktopPage'
+import { WiredPanel } from './WiredPanel'
+import { LogViewerPage } from './LogViewerPage'
+import { ToolsPage } from './ToolsPage'
+import './v09.css'
 import {
   Activity, AlertTriangle, ArrowUpRight, AudioLines, Bluetooth, Cable, Check,
   ChevronRight, CircleHelp, Clock3, Cpu, FileClock, Gauge, HardDrive,
   Headphones, LayoutDashboard, ListChecks, LoaderCircle, LockKeyhole, Menu,
   Mic, Monitor, Moon, Network, Play, Power, RefreshCw, Search, Server,
-  Pencil, ShieldCheck, Signal, SquareTerminal, Sun, Terminal, Trash2, Wifi, X, Zap,
+  Pencil, ScrollText, ShieldCheck, Stethoscope, SquareTerminal, Sun, Terminal, Trash2, Wifi, Wrench, X, Zap,
 } from 'lucide-react'
 
-type Page = 'overview' | 'network' | 'services' | 'bluetooth' | 'audio' | 'terminal' | 'desktop' | 'logs'
+type Page = 'overview' | 'network' | 'services' | 'bluetooth' | 'audio' | 'terminal' | 'desktop' | 'logview' | 'tools' | 'logs'
 type LinkRecord = { linkLocal: string; pcInterface: string; robotDevice?: string | null; ipv4?: string | null; source: 'existing' | 'dhcp' | 'temporary' | 'ipv6'; tempCidr?: string | null; sshAlias?: string | null }
 type Target = { id: string; name: string; host: string; port: number; username: string; macs?: string[]; interface?: string | null; keyLogin?: boolean; hostname?: string | null; link?: LinkRecord | null }
-type StepStatus = 'pending' | 'running' | 'done' | 'skip' | 'fail'
-type WizardStep = { status: StepStatus; text: string }
-type RobotPort = { hostname: string; device?: string | null; cidrs: string[]; nm: boolean; connection?: string | null; method?: string | null }
-type ProbeResult = { port: RobotPort; plan: 'existing' | 'dhcp' | 'manual'; reason: string; avoid: string[] }
-type DhcpOutcome = { cidr?: string | null; server?: string | null; reason?: string | null }
-type DhcpPlan = { interface: string; suggested?: string | null; taken: { cidr: string; owner: string }[] }
-type DhcpDialogState = { mode: 'wizard' | 'quick'; interface: string; cidr: string; taken: DhcpPlan['taken']; note: string; error: string; running: boolean; targetId?: string }
-type TempProposal = { hostname: string; device: string; cidr: string; pcHasSubnet: boolean }
-type Ipv6Fallback = { target: Target; alias?: string | null; configPath?: string | null; ssh: string; scp: string; rsync: string }
-type Wizard = { targetId: string; name: string; peer: LinkPeer; steps: WizardStep[]; state: 'running' | 'failed' | 'done'; robotDevice?: string | null; avoid: string[]; result?: string; ipv6?: Ipv6Fallback }
-type TempDialog = { mode: 'add' | 'undo'; targetId: string; proposal?: TempProposal; cidr: string; device: string; hostname: string; password: string; running: boolean; error: string }
-const WIZARD_TITLES = ['定位机器人网卡', '读取网卡现状', '直连 DHCP', '在机器人上临时加地址', '改用 IPv6 继续', '验证并记住']
 type TargetDraftState = { id: string; name: string; host: string; port: string; username: string; mac: string; interface: string }
 type ChannelStatus = { pinned: boolean; ready: boolean; via: 'session' | 'key' | 'none'; keyLogin: boolean }
 type TargetMove = { targetId: string; name: string; oldHost: string; newHost: string; interface?: string | null }
-type AutoAddress = { interface: string; cidr: string; peer: string; existing: boolean; hostRoute?: boolean; owned: OwnedNetworkAddress[] }
 type DiagnosticsReport = { path: string; bytes: number; preview: string }
 type Waiting = { since: number; reason: 'lost' | 'reboot' | 'poweroff' }
-type LinkPeer = { interface: string; linkLocal: string; mac?: string | null; hostname?: string | null; sshOpen: boolean; sshBanner?: string | null; isRobot: boolean; knownTargetId?: string | null }
-type LinkScan = { interfaces: string[]; skipped: string[]; peers: LinkPeer[] }
-type LinkPrepared = { target: Target; fingerprint?: string | null; changed: boolean }
-type LinkLogin = { via: 'session' | 'key' | 'password'; keyInstalled: boolean }
-type LinkDialogState = { peer: LinkPeer; username: string; password: string; askPassword: boolean; step: string; error: string; changed: boolean; running: boolean }
 type HostInterface = { name: string; kind: string; mac?: string; ipv4: string[]; carrier: boolean; state: string; mtu?: number }
 type HostInfo = { hostname: string; os: string; interfaces: HostInterface[] }
-type DiscoveredHost = { address: string; interface: string; mac: string; port: number; portOpen: boolean; routeReady: boolean; source: string; confidence: string; arpReachable?: boolean | null; icmpReachable?: boolean | null; portChecked: boolean; ipv4?: string[]; ipv6?: string[] }
-type DiscoveryOptions = { passiveArp: boolean; passiveDhcp: boolean; passiveIpv6: boolean; mdns: boolean; activeArp: boolean; icmp: boolean; tcp: boolean; ipv4LinkLocal: boolean; ipv6LinkLocal: boolean; arpSweep: boolean; arpSweepDeep: boolean }
-type DiscoveryReport = { hosts: DiscoveredHost[]; skippedInterfaces: string[]; warnings: string[] }
-type DhcpStatus = { interface: string; cidr: string; running: boolean; owned: boolean; message: string; id: string }
-type OwnedNetworkAddress = { interface: string; cidr: string; peer: string; persistent: boolean }
 type HostKeyStatus = { fingerprints: string[]; pinnedFingerprints: string[]; trusted: boolean; changed: boolean; observedMac?: string | null; otherDevice?: boolean }
-type RemoteOverview = { hostname: string; uptime: string; load: string; memoryTotalKb?: number; memoryAvailableKb?: number; temperatureC?: number }
+type RemoteOverview = { hostname: string; uptime: string; load: string; memoryTotalKb?: number; memoryAvailableKb?: number; temperatureC?: number; cpuPercent?: number | null; cpuCores?: number | null }
 type Service = { name: string; description: string; active: string; subState: string; enabled: string; scope?: 'system' | 'user' }
 type ServiceScope = 'system' | 'user'
 type WifiNetwork = { inUse: boolean; ssid: string; signal: number; security: string }
 type NetworkDevice = { device: string; kind: string; state: string; connection: string }
 type RemoteNetwork = { supported: boolean; wifiEnabled: boolean; devices: NetworkDevice[]; wifiNetworks: WifiNetwork[]; note?: string }
-type BluetoothDevice = { address: string; name: string; paired: boolean; connected: boolean; trusted: boolean }
+type BluetoothDevice = { address: string; name: string; paired: boolean; connected: boolean; trusted: boolean; audio?: boolean }
 type BluetoothSnapshot = { installed: boolean; available: boolean; powered: boolean; adapter: string; devices: BluetoothDevice[]; note?: string | null; needsSudo?: boolean }
 type WifiScanResult = { networks: WifiNetwork[]; warning?: string | null; needsSudo?: boolean }
 type AudioDevice = { name: string; description: string; isDefault: boolean; port?: string | null }
@@ -72,22 +53,25 @@ const nav: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'audio', label: '音频设备', icon: AudioLines },
   { id: 'terminal', label: '终端', icon: SquareTerminal },
   { id: 'desktop', label: '桌面显示', icon: Monitor },
+  { id: 'logview', label: '日志查看', icon: ScrollText },
+  { id: 'tools', label: '调试工具', icon: Wrench },
   { id: 'logs', label: '诊断记录', icon: FileClock },
 ]
 const pageInfo: Record<Page, { title: string; subtitle: string }> = {
   overview: { title: '设备总览', subtitle: '直连状态、机器人健康和常用入口。' },
-  network: { title: '网络与 Wi-Fi', subtitle: '本机有线直连与机器人 Wi-Fi。' },
+  network: { title: '网络与 Wi-Fi', subtitle: '网线连接机器人，以及机器人的 Wi-Fi。' },
   services: { title: '系统服务', subtitle: '机器人 systemd 服务，启停前会确认。' },
   bluetooth: { title: '蓝牙设备', subtitle: '扫描、配对和连接机器人蓝牙设备。' },
   audio: { title: '音频设备', subtitle: '机器人的输入输出设备与音量。' },
   terminal: { title: '终端', subtitle: '连接到机器人的 SSH 终端。' },
   desktop: { title: '桌面显示', subtitle: '在本机查看并操作开发板桌面。' },
+  logview: { title: '日志查看', subtitle: '实时查看机器人上的日志文件，可分屏对比，错误、警告和关键词高亮。' },
+  tools: { title: '调试工具', subtitle: '资源监控、文件传输、常用命令、端口转发、进程、外设、ROS 2 和时间同步。' },
   logs: { title: '诊断记录', subtitle: '本次会话的操作记录，不含密码和终端输入。' },
 }
 const DANGEROUS = /(^|[^A-Za-z0-9_])(sudo|su|reboot|shutdown|poweroff|halt|rm|mkfs|dd|fdisk|parted|wipefs|systemctl\s+(stop|restart|disable|mask)|nmcli\s+(radio\s+wifi\s+off|connection\s+(down|delete))|ip\s+(addr|route|link)|iptables|nft|chmod\s+-R|chown\s+-R)(\s|$)/i
 const now = () => new Date().toLocaleTimeString('zh-CN', { hour12: false })
 const SUDO_MARK = '[需要sudo] '
-const PASSWORD_MARK = '[需要密码] '
 const rawError = (e: unknown) => typeof e === 'string' ? e : e instanceof Error ? e.message : String(e)
 const needsSudo = (e: unknown) => rawError(e).startsWith(SUDO_MARK)
 const displayError = (e: unknown) => { const text = rawError(e); return text.startsWith(SUDO_MARK) ? `需要机器人 sudo 权限：${text.slice(SUDO_MARK.length)}` : text }
@@ -121,20 +105,6 @@ export default function RealApp() {
   const [selectedId, setSelectedId] = useState(localStorage.getItem('robolink-selected-target') ?? '')
   const selected = useMemo(() => targets.find(t => t.id === selectedId), [targets, selectedId])
   const [localInterface, setLocalInterface] = useState('')
-  const [scanNic, setScanNic] = useState('')
-  const [scanPort, setScanPort] = useState('22')
-  const [discovered, setDiscovered] = useState<DiscoveredHost[]>([])
-  const [discoveryReport, setDiscoveryReport] = useState<DiscoveryReport | null>(null)
-  const defaultDiscoveryOptions: DiscoveryOptions = { passiveArp: true, passiveDhcp: true, passiveIpv6: true, mdns: true, activeArp: true, icmp: false, tcp: true, ipv4LinkLocal: true, ipv6LinkLocal: true, arpSweep: true, arpSweepDeep: true }
-  const [discoveryOptions, setDiscoveryOptions] = useState<DiscoveryOptions>(() => {
-    try { const saved = JSON.parse(localStorage.getItem('robolink-discovery-options') ?? '{}'); return Object.fromEntries(Object.entries(defaultDiscoveryOptions).map(([key, value]) => [key, typeof saved?.[key] === 'boolean' ? saved[key] : value])) as DiscoveryOptions } catch { return defaultDiscoveryOptions }
-  })
-  const [dhcpStatuses, setDhcpStatuses] = useState<DhcpStatus[] | null>(null)
-  const [dhcpInterface, setDhcpInterface] = useState('')
-  const [dhcpCidr, setDhcpCidr] = useState('192.168.77.1/24')
-  const [ownedNetworkAddresses, setOwnedNetworkAddresses] = useState<OwnedNetworkAddress[]>([])
-  const [addressDialog, setAddressDialog] = useState(false)
-  const [addressDraft, setAddressDraft] = useState({ interface: '', peer: '', cidr: '', persistent: false })
   const [remoteOverview, setRemoteOverview] = useState<RemoteOverview | null>(null)
   const [services, setServices] = useState<Service[]>([])
   const [remoteNetwork, setRemoteNetwork] = useState<RemoteNetwork | null>(null)
@@ -153,13 +123,6 @@ export default function RealApp() {
   const [waiting, setWaiting] = useState<Waiting | null>(null)
   const [recoveryKick, setRecoveryKick] = useState(0)
   const [diagnostics, setDiagnostics] = useState<DiagnosticsReport | null>(null)
-  const [linkScan, setLinkScan] = useState<LinkScan | null>(null)
-  const [linkScanning, setLinkScanning] = useState(false)
-  const [linkDialog, setLinkDialog] = useState<LinkDialogState | null>(null)
-  const [wizard, setWizard] = useState<Wizard | null>(null)
-  const [tempDialog, setTempDialog] = useState<TempDialog | null>(null)
-  const [dhcpDialog, setDhcpDialog] = useState<DhcpDialogState | null>(null)
-  const dhcpConfirmRef = useRef<((cidr: string) => Promise<void>) | null>(null)
   const readyRef = useRef(false)
   const expectedDropRef = useRef(0)
   const sawDownRef = useRef(false)
@@ -217,13 +180,12 @@ export default function RealApp() {
   useEffect(() => {
     void (async () => {
       try {
-        const [h, t, owned] = await Promise.all([invoke<HostInfo>('get_host_info'), invoke<Target[]>('list_targets'), invoke<OwnedNetworkAddress[]>('list_owned_network_addresses')])
+        const [h, t] = await Promise.all([invoke<HostInfo>('get_host_info'), invoke<Target[]>('list_targets')])
         setHostInfo(h); setTargets(t)
-        setOwnedNetworkAddresses(owned)
         const remembered = localStorage.getItem('robolink-selected-target') ?? ''
         const chosen = t.some(x => x.id === remembered) ? remembered : t[0]?.id ?? ''
         const firstWired = h.interfaces.find(i => i.kind === '有线以太网' && i.carrier)?.name ?? h.interfaces.find(i => i.kind === '有线以太网')?.name ?? ''
-        setSelectedId(chosen); setLocalInterface(firstWired); setDhcpInterface(firstWired)
+        setSelectedId(chosen); setLocalInterface(t.find(x => x.id === chosen)?.interface ?? firstWired)
       } catch (e) { setError(displayError(e)) }
     })()
   }, [])
@@ -271,12 +233,22 @@ export default function RealApp() {
   }, [page, selectedId, sshReady, refreshCount, serviceScope])
 
   useEffect(() => { if (!sshReady) pageLoadedAtRef.current.clear() }, [sshReady])
+  // CPU usage on the overview is refreshed every 3 s while it is on screen.
+  useEffect(() => {
+    if (page !== 'overview' || !sshReady || !selectedId) return
+    let cancelled = false; let running = false
+    const timer = window.setInterval(async () => {
+      if (running || document.hidden) return
+      running = true
+      try { const o = await invoke<RemoteOverview>('get_remote_overview', { targetId: selectedId }); if (!cancelled) setRemoteOverview(o) } catch { /* shown by the page load */ }
+      finally { running = false }
+    }, 3000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [page, sshReady, selectedId])
 
   useEffect(() => {
     localStorage.setItem('robolink-selected-target', selectedId)
   }, [selectedId])
-
-  useEffect(() => { localStorage.setItem('robolink-discovery-options', JSON.stringify(discoveryOptions)) }, [discoveryOptions])
 
   useEffect(() => {
     let offOutput: UnlistenFn | undefined
@@ -301,15 +273,6 @@ export default function RealApp() {
     }).then(fn => { offExit = fn })
     terminalEventsReadyRef.current = Promise.all([outputReady, exitReady]).then(() => undefined)
     return () => { offOutput?.(); offExit?.() }
-  }, [])
-
-  useEffect(() => {
-    let off: UnlistenFn | undefined
-    void listen<{ targetId: string; step: number; status: StepStatus; text: string }>('link-wizard', event => {
-      const { targetId, step, status, text } = event.payload
-      setWizard(w => w && w.targetId === targetId ? { ...w, steps: w.steps.map((s, i) => i === step - 1 ? { status, text } : s) } : w)
-    }).then(fn => { off = fn })
-    return () => { off?.() }
   }, [])
 
   const selectedRef = useRef(selected); selectedRef.current = selected
@@ -393,6 +356,9 @@ export default function RealApp() {
     let status: HostKeyStatus | undefined
     let gone = false
     setBusy(true); setError('')
+    // A robot cabled through RoboLink's shared profile: switch that NIC to it first.
+    try { const note = await invoke<string | null>('wired_ensure', { targetId: target.id }); if (note) { log(note, 'ok'); await new Promise(r => window.setTimeout(r, 1500)) } }
+    catch (e) { log(`启用共享网口失败：${displayError(e)}`, 'warn') }
     try { status = await invoke<HostKeyStatus>('get_host_key_status', { targetId: target.id }) }
     catch (e) { if (rawError(e).includes(ARP_GONE)) gone = true; else setError(displayError(e)) }
     finally { setBusy(false) }
@@ -410,7 +376,7 @@ export default function RealApp() {
         }
       }
       log(`${target.host} 没有 ARP 应答，开发板现在不在这个地址`, 'warn')
-      showConfirm(`${target.host} 现在没有回应`, '网线另一端没有设备在用这个地址，机器人可能换了 IP。\n\n要在网线上重新寻找它吗？大约 5 秒。', async () => { setConfirm(null); void findRobots(true) })
+      showConfirm(`${target.host} 现在没有回应`, '网线另一端没有设备在用这个地址，机器人可能换了 IP，或者共享网口还没启用。\n\n要打开「网线连接机器人」向导重新寻找它吗？', async () => { setConfirm(null); navPage('network') })
       return
     }
     if (!status) return
@@ -454,6 +420,28 @@ export default function RealApp() {
   }
 
   const reloadTargets = async () => { const latest = await invoke<Target[]>('list_targets'); setTargets(latest); return latest }
+  // The wired wizard logged in to a robot: make it the selected one and stay on the network page.
+  const wiredConnected = async (id: string) => {
+    const latest = await reloadTargets()
+    const target = latest.find(t => t.id === id)
+    if (id !== selectedId) await selectTarget(id)
+    setPage('network'); if (target?.interface) setLocalInterface(target.interface)
+    if (target) notify(`已连接 ${target.name}（${target.host}）`)
+  }
+  // After the robot's address changed (fixed IP / back to DHCP), wait for it and reconnect.
+  const reconnectLater = (id: string) => {
+    expectedDropRef.current = Date.now() + 15000
+    void reloadTargets()
+    sawDownRef.current = true
+    setWaiting({ since: Date.now(), reason: 'reboot' })
+    log('机器人网口正在切换地址，几秒后自动重连（按 MAC 跟随新地址）', 'info')
+    if (id !== selectedId) void selectTarget(id)
+  }
+  const runInTerminal = async (command: string) => {
+    if (!selected) return
+    await openTerminal(selected)
+    window.setTimeout(() => { if (activeTerminalRef.current) void invoke('send_terminal_input', { sessionId: activeTerminalRef.current, data: `${command}\r` }).catch(() => {}) }, 1200)
+  }
   const offerKeyLogin = (target: Target) => setConfirm({ title: '启用免密连接？', description: `RoboLink 会把自己的公钥加到 ${target.name} 的 ~/.ssh/authorized_keys。之后各页面不再依赖终端登录，断线或重启后也能自动连回来。\n\n私钥只保存在本机；随时可以在“设备总览”里关闭。`, run: async () => {
     await invoke<Target>('set_key_login', { targetId: target.id, enabled: true }); await reloadTargets()
     setConfirm(null); log(`已为 ${target.name} 启用免密连接`, 'ok'); notify('免密连接已启用')
@@ -557,342 +545,6 @@ export default function RealApp() {
     setProgress('')
     if (report) { setDiagnostics(report); log(`板端诊断已保存到 ${report.path}`, 'ok') }
   }
-  const autoAddress = async (host: DiscoveredHost) => {
-    const result = await invoke<AutoAddress>('auto_direct_address', { interface: host.interface, peer: host.address })
-    setOwnedNetworkAddresses(result.owned)
-    setDiscovered(items => items.map(item => item.interface === host.interface && item.address === host.address ? { ...item, routeReady: true } : item))
-    log(result.existing ? `${result.interface} 已有到 ${result.peer} 的地址 ${result.cidr}` : result.hostRoute ? `${result.peer} 和本机其他网卡同网段，已只为它在 ${result.interface} 上加了主机路由（本机 ${result.cidr}），其他网络不受影响` : `已为 ${result.interface} 自动配置本机地址 ${result.cidr}`, 'ok')
-    void invoke<HostInfo>('get_host_info').then(setHostInfo).catch(() => {})
-    return result
-  }
-  // "配置本机 IP 后添加" on a candidate: pick the address automatically, fall back to the manual dialog.
-  const prepareCandidate = async (host: DiscoveredHost) => {
-    if (host.address.includes(':')) { openAddressDialog(host); return }
-    setBusy(true); setError('')
-    try {
-      await autoAddress(host)
-      if (!targets.some(t => t.host === host.address)) openNewTarget(host.address, Number(scanPort) || 22, 'sunrise', host.mac, host.interface)
-      else notify('本机直连地址已配置，可以连接了')
-    } catch (e) { setError(`${displayError(e)}（已打开手动配置）`); openAddressDialog(host) }
-    finally { setBusy(false) }
-  }
-  // Starts direct DHCP on the cable, waits for the board to take an address, then looks again.
-  const offerDirectDhcp = async (iface: string, title: string, why: string) => {
-    let plan: DhcpPlan = { interface: iface, suggested: null, taken: [] }
-    try { plan = await invoke<DhcpPlan>('dhcp_subnet_plan', { interface: iface, targetId: null, linkLocal: null, preferred: storedDhcpCidr() ?? dhcpCidr }) } catch { /* fall back to an empty list */ }
-    dhcpConfirmRef.current = async cidr => {
-      const statuses = await invoke<DhcpStatus[]>('start_direct_dhcp', { interface: iface, cidr })
-      setDhcpStatuses(statuses); setDhcpCidr(cidr); setDhcpDialog(null); log(`已启动直连 DHCP：${iface} · ${cidr}`, 'warn')
-      setBusy(true); setProgress('已启动直连 DHCP，等待开发板拿到地址…')
-      window.setTimeout(() => { void quickConnect(true) }, 9000)
-    }
-    setDhcpDialog({ mode: 'quick', interface: iface, cidr: plan.suggested ?? dhcpCidr, taken: plan.taken, note: `${title}：${why}`, error: '', running: false })
-  }
-  // Robot discovery over IPv6 link-local: ping ff02::1 on every cabled wired port, name the peers
-  // via mDNS, check for sshd. No IPv4, no root needed.
-  const findRobots = async (auto = false) => {
-    if (linkScanning) return
-    setLinkScanning(true); setError('')
-    if (auto) setProgress('正在网线上寻找机器人，大约 5 秒…')
-    try {
-      const scan = await invoke<LinkScan>('find_link_peers')
-      setLinkScan(scan)
-      const robots = scan.peers.filter(p => p.isRobot)
-      log(`在 ${scan.interfaces.join('、') || '0 个网口'} 上发现 ${scan.peers.length} 个设备，其中机器人 ${robots.length} 台`, scan.peers.length ? 'ok' : 'info')
-      if (!auto) return
-      if (!scan.interfaces.length) { setError(scan.skipped.length ? `没有可用于直连的网口：${scan.skipped.join('；')}` : '没有检测到插好网线的有线网口。请检查网线两端和机器人电源。'); return }
-      const choices = robots.length ? robots : scan.peers.filter(p => p.sshOpen)
-      if (choices.length === 1) openLinkDialog(choices[0])
-      else if (!choices.length) setError('网线上没有发现机器人。请确认机器人已开机、网口指示灯亮；如果还是不行，可以在「网络与 Wi‑Fi」页展开「IPv4 扫描」。')
-      else { navPage('network'); notify(`发现 ${choices.length} 台设备，请选择要连接的机器人`) }
-    } catch (e) { setError(displayError(e)) }
-    finally { setLinkScanning(false); if (auto) setProgress('') }
-  }
-  const openLinkDialog = (peer: LinkPeer) => {
-    const known = targets.find(t => t.id === peer.knownTargetId)
-    const username = known?.username ?? localStorage.getItem('robolink-last-user') ?? 'hoson'
-    setLinkDialog({ peer, username, password: '', askPassword: !known?.keyLogin, step: '', error: '', changed: false, running: false })
-  }
-  const runLinkConnect = async (clearOldKey = false) => {
-    const dialog = linkDialog
-    if (!dialog || dialog.running) return
-    const { peer } = dialog
-    const update = (patch: Partial<LinkDialogState>) => setLinkDialog(d => d ? { ...d, ...patch } : d)
-    update({ running: true, error: '', step: '读取主机密钥…' })
-    try {
-      if (clearOldKey && peer.knownTargetId) await invoke('forget_host_key', { targetId: peer.knownTargetId })
-      const prepared = await invoke<LinkPrepared>('link_prepare', { interface: peer.interface, linkLocal: peer.linkLocal, mac: peer.mac ?? null, hostname: peer.hostname ?? null, username: dialog.username })
-      if (prepared.changed) { update({ running: false, step: '', changed: true, error: '这台机器人的 SSH 主机密钥和之前记录的不一样（可能重装了系统）。确认是同一台机器人后，可以清除旧记录再连接。' }); return }
-      const target = prepared.target
-      update({ step: '登录机器人…' })
-      let login: LinkLogin
-      try { login = await invoke<LinkLogin>('link_login', { targetId: target.id, password: dialog.password || null }) }
-      catch (e) {
-        const text = rawError(e)
-        if (text.startsWith(PASSWORD_MARK)) { update({ running: false, step: '', askPassword: true, error: text.slice(PASSWORD_MARK.length) }); return }
-        throw e
-      }
-      localStorage.setItem('robolink-last-user', dialog.username)
-      if (login.via === 'password') log(login.keyInstalled ? `已用密码登录 ${target.name}，并装好免密密钥` : `已用密码登录 ${target.name}，但免密密钥没装上`, login.keyInstalled ? 'ok' : 'warn')
-      setLinkDialog(null)
-      await reloadTargets()
-      navPage('network')
-      void runWizard(target, peer)
-    } catch (e) { update({ running: false, step: '', error: displayError(e) }) }
-  }
-  // 「获取机器人 IPv4」: steps 1–6 after the link-local login. Each backend call also reports its
-  // step through the `link-wizard` event; the results decide which branch runs next.
-  const setStep = (targetId: string, n: number, status: StepStatus, text: string) =>
-    setWizard(w => w && w.targetId === targetId ? { ...w, steps: w.steps.map((s, i) => i === n - 1 ? { status, text } : s) } : w)
-  const patchWizard = (targetId: string, patch: Partial<Wizard>) => setWizard(w => w && w.targetId === targetId ? { ...w, ...patch } : w)
-  const failWizard = (targetId: string, step: number, text: string) => { setStep(targetId, step, 'fail', text); patchWizard(targetId, { state: 'failed' }); log(`获取机器人 IPv4 未完成：${text}`, 'warn') }
-  const runWizard = async (target: Target, peer: LinkPeer) => {
-    const id = target.id
-    setWizard({ targetId: id, name: target.hostname ?? target.name, peer, steps: WIZARD_TITLES.map(() => ({ status: 'pending', text: '' })), state: 'running', avoid: [] })
-    let step = 1
-    try {
-      const probe = await invoke<ProbeResult>('link_ipv4_probe', { targetId: id, linkLocal: peer.linkLocal })
-      step = 3
-      setStep(id, 1, 'done', `网线接在机器人的 ${probe.port.device ?? '网卡'}`); setStep(id, 2, 'done', probe.reason)
-      patchWizard(id, { robotDevice: probe.port.device, avoid: probe.avoid })
-      if (probe.plan === 'existing') {
-        for (const n of [3, 4, 5]) setStep(id, n, 'skip', '已有 IPv4，不需要')
-        await finishIpv4(id, probe.port.cidrs[0], 'existing', probe.avoid, probe.port.device, peer)
-        return
-      }
-      if (probe.plan === 'dhcp') {
-        const plan = await invoke<DhcpPlan>('dhcp_subnet_plan', { interface: peer.interface, targetId: id, linkLocal: peer.linkLocal, preferred: storedDhcpCidr() })
-        setStep(id, 3, 'running', '等待确认直连 DHCP 网段…')
-        dhcpConfirmRef.current = async cidr => {
-          const dhcp = await invoke<DhcpOutcome>('link_ipv4_dhcp', { targetId: id, linkLocal: peer.linkLocal, cidr })
-          setDhcpDialog(null)
-          if (dhcp.cidr) {
-            setStep(id, 3, 'done', `机器人通过 DHCP 拿到 ${dhcp.cidr}`)
-            for (const n of [4, 5]) setStep(id, n, 'skip', '已通过 DHCP 拿到地址')
-            await finishIpv4(id, dhcp.cidr, 'dhcp', probe.avoid, probe.port.device, peer)
-            return
-          }
-          setStep(id, 3, 'fail', dhcp.reason ?? '机器人没有领取地址')
-          await proposeTemp(id, peer)
-        }
-        setDhcpDialog({ mode: 'wizard', interface: peer.interface, cidr: plan.suggested ?? '', taken: plan.taken, note: probe.reason, error: '', running: false, targetId: id })
-        return
-      }
-      setStep(id, 3, 'skip', '这个网口不是自动获取，跳过直连 DHCP')
-      step = 4
-      await proposeTemp(id, peer)
-    } catch (e) { failWizard(id, step, displayError(e)) }
-  }
-  const proposeTemp = async (id: string, peer: LinkPeer) => {
-    try {
-      const proposal = await invoke<TempProposal>('link_ipv4_propose', { targetId: id, linkLocal: peer.linkLocal })
-      setStep(id, 4, 'running', `等待确认：在 ${proposal.hostname} 的 ${proposal.device} 上临时添加 ${proposal.cidr}`)
-      setTempDialog({ mode: 'add', targetId: id, proposal, cidr: proposal.cidr, device: proposal.device, hostname: proposal.hostname, password: '', running: false, error: '' })
-    } catch (e) { failWizard(id, 4, displayError(e)) }
-  }
-  const storedDhcpCidr = () => { try { return localStorage.getItem('robolink-dhcp-cidr') } catch { return null } }
-  const confirmDhcp = async () => {
-    const d = dhcpDialog; const run = dhcpConfirmRef.current
-    if (!d || d.running || !run) return
-    const problem = dhcpCidrProblem(d.cidr, d.taken, d.interface)
-    if (problem) { setDhcpDialog({ ...d, error: problem }); return }
-    setDhcpDialog({ ...d, running: true, error: '' })
-    try { localStorage.setItem('robolink-dhcp-cidr', d.cidr.trim()) } catch { /* not persisted */ }
-    try { await run(d.cidr.trim()) }
-    catch (e) {
-      if (d.mode === 'wizard' && d.targetId) { setDhcpDialog(null); failWizard(d.targetId, 3, displayError(e)) }
-      else setDhcpDialog(cur => cur ? { ...cur, running: false, error: displayError(e) } : cur)
-    }
-  }
-  const cancelDhcp = () => {
-    const d = dhcpDialog; if (!d || d.running) return
-    setDhcpDialog(null); dhcpConfirmRef.current = null
-    if (d.mode === 'wizard' && d.targetId) {
-      const w = wizard
-      setStep(d.targetId, 3, 'skip', '没有使用直连 DHCP')
-      if (w) void proposeTemp(d.targetId, w.peer)
-    }
-  }
-  const finishIpv4 = async (id: string, cidr: string, source: LinkRecord['source'], avoid: string[], robotDevice: string | null | undefined, peer: LinkPeer) => {
-    const [address, bits] = cidr.split('/')
-    setStep(id, 6, 'running', `为本机 ${peer.interface} 准备 ${address} 同网段地址（可能请求一次系统授权）…`)
-    try {
-      const added = await invoke<AutoAddress>('auto_direct_address', { interface: peer.interface, peer: address, prefix: Number(bits), avoid })
-      setOwnedNetworkAddresses(added.owned)
-      if (!added.existing) log(`已为 ${peer.interface} 添加 ${added.cidr}`, 'ok')
-    } catch (e) { failWizard(id, 6, `本机没加上 ${address} 同网段地址：${displayError(e)}`); return }
-    setStep(id, 6, 'running', `用 ssh ${address} 验证…`)
-    try {
-      const finished = await invoke<{ target: Target; viaIpv4: boolean; reason?: string | null }>('link_finish', { targetId: id, ipv4: cidr, source, robotDevice: robotDevice ?? null, linkLocal: peer.linkLocal })
-      if (!finished.viaIpv4) { failWizard(id, 6, finished.reason ?? `经 ${address} 连不上`); return }
-      const how = source === 'existing' ? '机器人已有' : source === 'dhcp' ? '直连 DHCP 分配' : '临时添加，机器人重启后失效'
-      setStep(id, 6, 'done', `已用 ${address} 连上（${how}），下次直接用这个地址`)
-      patchWizard(id, { state: 'done', result: address })
-      await reloadTargets(); await selectTarget(id); setPage('network')
-      void invoke<HostInfo>('get_host_info').then(setHostInfo).catch(() => {})
-      log(`已连接 ${finished.target.name}（${address}，${how}）`, 'ok'); notify(`已连接 ${finished.target.name}（${address}）`)
-    } catch (e) { failWizard(id, 6, displayError(e)) }
-  }
-  const confirmTemp = async () => {
-    const d = tempDialog; if (!d || d.running) return
-    setTempDialog({ ...d, running: true, error: '' })
-    if (d.mode === 'undo') {
-      try {
-        await invoke<Target>('link_ipv4_temp_remove', { targetId: d.targetId, sudoPassword: d.password })
-        setTempDialog(null); await reloadTargets(); await selectTarget(d.targetId); setPage('network')
-        log(`已撤销 ${d.hostname} 上的临时地址 ${d.cidr}，改用 IPv6 链路本地地址`, 'ok')
-        if (wizard?.targetId === d.targetId) { setStep(d.targetId, 4, 'skip', `已撤销 ${d.cidr}`); setStep(d.targetId, 6, 'skip', '已改用 IPv6 链路本地地址'); patchWizard(d.targetId, { result: undefined }) }
-      } catch (e) { setTempDialog({ ...d, running: false, password: '', error: displayError(e) }) }
-      return
-    }
-    const w = wizard
-    try {
-      const cidr = await invoke<string>('link_ipv4_temp_add', { targetId: d.targetId, linkLocal: w?.peer.linkLocal, device: d.device, cidr: d.cidr, sudoPassword: d.password })
-      setTempDialog(null)
-      setStep(d.targetId, 4, 'done', `已在 ${d.device} 上临时添加 ${cidr}（机器人重启后失效）`)
-      setStep(d.targetId, 5, 'skip', '已拿到 IPv4')
-      if (w) await finishIpv4(d.targetId, cidr, 'temporary', w.avoid, d.device, w.peer)
-    } catch (e) {
-      const text = rawError(e)
-      if (text.startsWith(SUDO_MARK)) { setTempDialog({ ...d, running: false, password: '', error: text.slice(SUDO_MARK.length) }); return }
-      setTempDialog(null); failWizard(d.targetId, 4, displayError(e))
-    }
-  }
-  const cancelTemp = () => {
-    const d = tempDialog; if (!d || d.running) return
-    setTempDialog(null)
-    if (d.mode === 'add') failWizard(d.targetId, 4, '已取消，没有改动机器人')
-  }
-  const useIpv6 = async () => {
-    const w = wizard; if (!w) return
-    patchWizard(w.targetId, { state: 'running' })
-    setStep(w.targetId, 5, 'running', '改用 IPv6 链路本地地址…')
-    try {
-      const result = await invoke<Ipv6Fallback>('link_use_ipv6', { targetId: w.targetId, linkLocal: w.peer.linkLocal })
-      setStep(w.targetId, 5, 'done', result.alias ? `改用 IPv6 链路本地地址，脚本里可以直接写 ssh ${result.alias}` : '改用 IPv6 链路本地地址')
-      setStep(w.targetId, 6, 'skip', '没有 IPv4，用 IPv6 链路本地地址连接')
-      patchWizard(w.targetId, { state: 'done', ipv6: result, result: undefined })
-      await reloadTargets(); await selectTarget(w.targetId); setPage('network')
-      log(`已连接 ${w.name}（IPv6 链路本地地址${result.alias ? `，~/.ssh/config 别名 ${result.alias}` : ''}）`, 'ok'); notify(`已连接 ${w.name}（IPv6）`)
-    } catch (e) { failWizard(w.targetId, 5, displayError(e)) }
-  }
-  const retryWizard = async () => {
-    const w = wizard; if (!w) return
-    const target = (await reloadTargets()).find(t => t.id === w.targetId)
-    if (target) void runWizard(target, w.peer)
-  }
-  const openUndoTemp = (target: Target) => {
-    const link = target.link; if (!link?.tempCidr) return
-    setTempDialog({ mode: 'undo', targetId: target.id, cidr: link.tempCidr, device: link.robotDevice ?? '', hostname: target.hostname ?? target.name, password: '', running: false, error: '' })
-  }
-  // One-click direct link: find the board, give this PC a matching address, then connect.
-  const quickConnect = async (retry = false) => {
-    setBusy(true); setError('')
-    try {
-      setProgress('检查网线…')
-      const info = await invoke<HostInfo>('get_host_info'); setHostInfo(info)
-      const wired = info.interfaces.filter(i => i.kind === '有线以太网' && i.carrier)
-      if (!wired.length) throw new Error('没有检测到插好的网线。请检查网线两端和开发板电源后再试。')
-      setProgress('正在寻找开发板，大约 10 秒（会请求一次系统授权）…')
-      const port = selected?.port ?? 22
-      const report = await invoke<DiscoveryReport>('discover_direct_devices', { port, interfaces: [], options: defaultDiscoveryOptions })
-      setDiscoveryReport(report); setDiscovered(report.hosts)
-      const ipv4 = report.hosts.filter(h => !h.address.includes(':'))
-      const hosts = ipv4.filter(h => !onlyRequested(h))
-      const requesting = ipv4.filter(onlyRequested)
-      const moves = await invoke<TargetMove[]>('sync_targets_with_discovery', { seen: hosts.filter(h => h.mac).map(h => ({ address: h.address, mac: h.mac, interface: h.interface })) })
-      for (const m of moves) log(`${m.name} 的地址从 ${m.oldHost} 变为 ${m.newHost}，已按 MAC 自动更新`, 'ok')
-      const latest = await reloadTargets()
-      const known = (h: DiscoveredHost) => latest.find(t => t.host === h.address)
-      const pairs = hosts.map(h => ({ host: h, target: known(h) })).filter(p => p.target) as { host: DiscoveredHost; target: Target }[]
-      const pick = pairs.find(p => p.target.id === selectedId) ?? (pairs.length === 1 ? pairs[0] : undefined)
-      if (!pick && !hosts.length) {
-        const asking = requesting[0]
-        if (asking) log(`开发板（MAC ${asking.mac}）在请求地址 ${asking.address}，但还没有拿到`, 'warn')
-        if (retry) throw new Error(asking ? `开发板仍在请求地址 ${asking.address}，还没有拿到新地址。请把网线拔下再插上，让它重新申请地址，然后再点一键直连。` : '仍然没有发现开发板。请确认开发板已开机、网线指示灯亮；也可以到“网络与 Wi-Fi”页手动添加它的 IP。')
-        const iface = asking?.interface ?? wired[0].name
-        if (asking) void offerDirectDhcp(iface, '开发板还没有 IP 地址', `开发板（MAC ${asking.mac}）正在请求 ${asking.address}，这多半是它在别的网络里用过的地址。网线这头没有 DHCP 服务回应它，所以它现在没有可连接的地址。`)
-        else void offerDirectDhcp(iface, '没有发现开发板', '10 秒内没有设备应答。如果开发板是自动获取地址（DHCP），需要有人给它分配地址。')
-        return
-      }
-      if (!pick && (pairs.length > 1 || hosts.length > 1)) { navPage('network'); notify(`发现 ${hosts.length} 台设备，请在列表里选择`); return }
-      const host = pick?.host ?? hosts[0]
-      if (!host.routeReady) { setProgress('正在为本机网口选择不冲突的地址…'); await autoAddress(host) }
-      if (pick) {
-        setProgress(`正在连接 ${pick.target.name}…`)
-        if (pick.target.id !== selectedId) await selectTarget(pick.target.id)
-        await connectTarget(pick.target)
-      } else {
-        openNewTarget(host.address, port, 'sunrise', host.mac, host.interface)
-        connectAfterSaveRef.current = true
-        notify(`找到开发板 ${host.address}，确认用户名后即可连接`)
-      }
-    } catch (e) { setError(displayError(e)) }
-    finally { setBusy(false); setProgress('') }
-  }
-  const scanInterface = async () => {
-    const requestedPort = Number(scanPort)
-    if (discoveryOptions.tcp && (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535)) { setError('TCP 探测端口必须是 1–65535 的整数'); return }
-    const port = Number.isInteger(requestedPort) && requestedPort >= 1 && requestedPort <= 65535 ? requestedPort : 22
-    const hasSource = discoveryOptions.arpSweep || discoveryOptions.passiveArp || discoveryOptions.passiveDhcp || discoveryOptions.passiveIpv6 || discoveryOptions.mdns || discoveryOptions.ipv4LinkLocal || discoveryOptions.ipv6LinkLocal
-    if (!hasSource) { setError('至少选择一种发现来源：主动 ARP 扫描、被动监听或 IPv4/IPv6 Link-Local'); return }
-    setDiscovered([]); setDiscoveryReport(null)
-    const found = await withBusy(() => invoke<DiscoveryReport>('discover_direct_devices', { port, interfaces: scanNic ? [scanNic] : [], options: discoveryOptions }))
-    if (found) {
-      setDiscoveryReport(found); setDiscovered(found.hosts)
-      const portCount = found.hosts.filter(host => host.portChecked && host.portOpen).length
-      const links = [...new Set(found.hosts.map(host => host.interface))]
-      log(`在 ${links.length} 张网卡发现 ${found.hosts.length} 个地址候选，TCP/${port} 已确认 ${portCount} 个`, found.hosts.length ? 'ok' : 'info')
-      if (!found.hosts.length) notify('未发现候选；请确认开发板已开机、网线两端指示灯亮，或展开发现策略开启深度扫描')
-    }
-  }
-  const openAddressDialog = (host: DiscoveredHost) => {
-    if (host.address.includes(':')) { notify('IPv6 候选可直接添加为 SSH 主机；此界面不配置本机 IPv6 地址'); return }
-    const parts = host.address.split('.')
-    const last = parts[3] === '1' ? '2' : '1'
-    const defaultAddress = host.address.startsWith('169.254.') ? `169.254.${parts[2]}.${last}/16` : `${parts.slice(0, 3).join('.')}.${last}/24`
-    setAddressDraft({ interface: host.interface, peer: host.address, cidr: defaultAddress, persistent: false })
-    setAddressDialog(true)
-  }
-  const addTemporaryAddress = async (event: FormEvent) => {
-    event.preventDefault()
-    const updated = await withBusy(() => invoke<OwnedNetworkAddress[]>('add_temporary_network_address', addressDraft))
-    if (updated) {
-      setOwnedNetworkAddresses(updated); setAddressDialog(false)
-      log(`已为 ${addressDraft.interface} 配置临时地址 ${addressDraft.cidr}${addressDraft.persistent ? '（保持）' : '（保留到手动清理）'}`, 'ok')
-      setDiscovered(items => items.map(host => host.interface === addressDraft.interface && host.address === addressDraft.peer ? { ...host, routeReady: true } : host))
-      refreshNow()
-      if (targets.some(t => t.host === addressDraft.peer)) notify('本机直连地址已配置；现在可以核验 SSH 指纹并连接')
-      else { notify('本机直连地址已配置；请确认 SSH 用户名后保存目标'); openNewTarget(addressDraft.peer, Number(scanPort) || 22) }
-    }
-  }
-  const removeOwnedAddress = async (entry: OwnedNetworkAddress) => {
-    const updated = await withBusy(() => invoke<OwnedNetworkAddress[]>('remove_owned_network_address', { interface: entry.interface, cidr: entry.cidr }))
-    if (updated) { setOwnedNetworkAddresses(updated); log(`已清理 RoboLink 地址 ${entry.cidr} · ${entry.interface}`, 'warn') }
-  }
-  const cleanupOwnedAddresses = async () => {
-    const updated = await withBusy(() => invoke<OwnedNetworkAddress[]>('cleanup_owned_network_addresses'))
-    if (updated) { setOwnedNetworkAddresses(updated); log('已清理所有 RoboLink 记录的本机临时地址', 'warn') }
-  }
-  const queryDhcpStatus = async () => {
-    const status = await withBusy(() => invoke<DhcpStatus[]>('get_dhcp_status'))
-    if (status) { setDhcpStatuses(status); log(`已查询直连 DHCP 服务状态：${status.length} 项`) }
-  }
-  const startDhcpServer = () => {
-    const address = dhcpCidr.split('/')[0]
-    const octets = address.split('.').map(Number)
-    const privateAddress = octets.length === 4 && octets.every(n => Number.isInteger(n) && n >= 0 && n <= 255) && (octets[0] === 10 || (octets[0] === 192 && octets[1] === 168) || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31))
-    if (!dhcpInterface) { setError('请选择要直连机器人的有线网卡'); return }
-    if (!privateAddress || !/^\d{1,3}(?:\.\d{1,3}){3}\/24$/.test(dhcpCidr) || octets[3] === 0 || octets[3] === 255 || (octets[3] >= 10 && octets[3] <= 200)) { setError('请输入私网 IPv4 /24，且本机地址不能落在 DHCP 地址池 .10–.200 内，例如 192.168.77.1/24'); return }
-    showConfirm('启动直连 DHCP 服务？', `仅在 ${dhcpInterface} 上为直连机器人提供 DHCP。本机地址 ${dhcpCidr}，地址池 ${octets.slice(0, 3).join('.')}.10–.200。不会提供网关或 DNS，也不会共享上网；可能影响此网口已有的以太网 DHCP 设备。请确认这是专用于直连机器人的接口。`, async () => {
-      const statuses = await invoke<DhcpStatus[]>('start_direct_dhcp', { interface: dhcpInterface, cidr: dhcpCidr })
-      setDhcpStatuses(statuses); setConfirm(null); log(`已启动直连 DHCP：${dhcpInterface} · ${dhcpCidr}`, 'warn')
-    }, true)
-  }
-  const stopDhcpServer = (entry: DhcpStatus) => showConfirm(`停止 ${entry.interface} 上的 DHCP？`, `停止 ${entry.id || entry.interface}（${entry.cidr}）。仅停止本应用登记的 DHCP 并移除其附加的本机地址；当前有线 SSH 可能中断。不会终止系统原有 DHCP 或删除用户原配置。`, async () => {
-    const status = await invoke<DhcpStatus[]>('stop_direct_dhcp', { interface: entry.interface })
-    setDhcpStatuses(status); setConfirm(null); log(`已请求停止 ${entry.interface} 上的直连 DHCP`, 'warn')
-  }, true)
   const showConfirm = (title: string, description: string, run: () => Promise<void>, danger = false) => setConfirm({ title, description, run, danger })
 
   const doServiceAction = (service: Service, action: 'start' | 'stop' | 'restart') => {
@@ -1004,19 +656,31 @@ export default function RealApp() {
   }
   const bluetoothAction = async (device: BluetoothDevice, action: string) => {
     if (!selected) return
-    if (action === 'pair') {
-      showConfirm(`配对 ${device.name}？`, `将在机器人 ${selected.name} 上请求与 ${device.address} 配对。若 BlueZ 要求 PIN 或确认，交互会显示在 SSH 终端。`, async () => {
+    if (action === 'diagnose') {
+      if (!(await requireSession())) return
+      setProgress('正在收集蓝牙诊断信息…')
+      try { const text = await runPrivileged('读取蓝牙诊断信息', sudoPassword => invoke<string>('bluetooth_diagnose', { targetId: selected.id, sudoPassword })); setDiagnostics({ path: '蓝牙诊断（未保存到文件）', bytes: text.length, preview: text }) }
+      catch (e) { setError(displayError(e)) } finally { setProgress('') }
+      return
+    }
+    if (action === 'pair-terminal') {
+      showConfirm(`在终端里配对 ${device.name}？`, `用于需要输入 PIN 或确认配对码的设备（键盘等）。交互显示在 SSH 终端，配对后会自动信任。`, async () => {
         await closeActiveTerminal()
         await terminalEventsReadyRef.current; openingTerminalRef.current = true
         let result: string | null
-        try { result = await invoke<string | null>('bluetooth_action', { targetId: selected.id, address: device.address, action }) } finally { openingTerminalRef.current = false }
+        try { result = await invoke<string | null>('bluetooth_action', { targetId: selected.id, address: device.address, action, audio: !!device.audio }) } finally { openingTerminalRef.current = false }
         setConfirm(null); if (result) { activeTerminalRef.current = result; terminalWriterRef.current = null; setSessionId(result); setTerminalExited(terminalExitQueue.delete(result)); setPage('terminal') } log(`请求蓝牙配对 ${device.name}`, 'warn')
       }, true); return
     }
     if (!(await requireSession())) return
+    const labels: Record<string, string> = { connect: device.paired ? '连接' : '配对并连接', disconnect: '断开', remove: '移除配对', trust: '信任' }
+    if (action === 'connect') setProgress(`正在${labels.connect} ${device.name}（最多约 60 秒）…`)
     await withBusy(async () => {
-      await runPrivileged(`蓝牙 ${action} ${device.name}`, sudoPassword => invoke('bluetooth_action', { targetId: selected.id, address: device.address, action, sudoPassword }))
-      log(`蓝牙设备 ${device.name}：${action}`); setRefreshCount(n => n + 1)
+      try {
+        await runPrivileged(`蓝牙${labels[action] ?? action} ${device.name}`, sudoPassword => invoke('bluetooth_action', { targetId: selected.id, address: device.address, action, audio: !!device.audio, sudoPassword }))
+        log(`蓝牙设备 ${device.name}：${labels[action] ?? action}成功`, 'ok')
+      } catch (e) { log(`蓝牙设备 ${device.name}：${labels[action] ?? action}失败 · ${displayError(e)}`, 'warn'); throw e }
+      finally { setProgress(''); setRefreshCount(n => n + 1) }
     })
   }
   const setDefaultAudio = async (kind: 'sink' | 'source', key: string) => {
@@ -1035,7 +699,6 @@ export default function RealApp() {
   }
   const pinned = !!keyStatus?.trusted || !!channel?.pinned
   const visibleServices = services.filter(s => `${s.name} ${s.description}`.toLowerCase().includes(serviceQuery.toLowerCase()))
-  const wiredInterfaces = hostInfo?.interfaces.filter(i => i.kind === '有线以太网') ?? []
   // Pages opened programmatically (e.g. connecting jumps to the terminal) must also be mounted, or they render blank.
   useEffect(() => { setVisitedPages(pages => pages.has(page) ? pages : new Set(pages).add(page)) }, [page])
   const navPage = (id: Page) => { setVisitedPages(pages => pages.has(id) ? pages : new Set(pages).add(id)); setPage(id); setMobileNav(false); setError('') }
@@ -1063,28 +726,26 @@ export default function RealApp() {
         {error && <div className="inline-error" ref={errorRef} role="alert"><AlertTriangle size={16}/><span className="error-copy"><strong>{errorHeading(error)}</strong>{error}</span><button onClick={() => setError('')} aria-label="关闭错误"><X size={15}/></button></div>}
         {progress && <div className="inline-progress" role="status"><LoaderCircle className="spin-icon" size={16}/><span>{progress}</span></div>}
         {waiting && !progress && <div className="inline-progress" role="status"><LoaderCircle className="spin-icon" size={16}/><span>{waiting.reason === 'poweroff' ? '开发板已关机，重新上电后会自动连回' : waiting.reason === 'reboot' ? '开发板正在重启，回来后会自动连接' : '连接已断开，正在等开发板回来'} · <Elapsed since={waiting.since}/></span><button onClick={() => setWaiting(null)}>不再等待</button></div>}
-        <div className="page-view" hidden={page !== 'overview'}>{visitedPages.has('overview') && <OverviewPage hostInfo={hostInfo} target={selected} trusted={pinned} connected={sshReady} remote={remoteOverview} services={services} onAdd={() => openNewTarget()} onConnect={() => { void connectTarget() }} onPage={navPage} onQuick={() => { void findRobots(true) }} onKeyLogin={toggleKeyLogin} onPower={powerAction} busy={busy}/>}</div>
-        <div className="page-view" hidden={page !== 'network'}>{visitedPages.has('network') && <NetworkPage hostInfo={hostInfo} interfaces={wiredInterfaces} selectedInterface={localInterface} setSelectedInterface={setLocalInterface} scanNic={scanNic} setScanNic={name => { setScanNic(name); setDiscovered([]) }} scanPort={scanPort} setScanPort={setScanPort} options={discoveryOptions} setOptions={setDiscoveryOptions} report={discoveryReport} discovered={discovered} ownedAddresses={ownedNetworkAddresses} onScan={scanInterface} onQuick={() => { void quickConnect() }} linkScan={linkScan} linkScanning={linkScanning} onFindRobots={() => { void findRobots() }} onLinkConnect={openLinkDialog} targets={targets} wizard={wizard} onRetryWizard={() => { void retryWizard() }} onUseIpv6={() => { void useIpv6() }} onCloseWizard={() => setWizard(null)} tempTarget={selected?.link?.tempCidr ? selected : null} onUndoTemp={openUndoTemp} onAddAddress={host => { void prepareCandidate(host) }} onDhcpFor={host => offerDirectDhcp(host.interface, '开发板还没有 IP 地址', `开发板（MAC ${host.mac}）正在请求 ${host.address}，但网线这头没有 DHCP 服务回应它，所以它现在没有可连接的地址。`)} onRemoveAddress={removeOwnedAddress} onCleanupAddresses={cleanupOwnedAddresses} dhcpStatuses={dhcpStatuses} dhcpInterface={dhcpInterface} setDhcpInterface={setDhcpInterface} dhcpCidr={dhcpCidr} setDhcpCidr={setDhcpCidr} onQueryDhcp={queryDhcpStatus} onStartDhcp={startDhcpServer} onStopDhcp={stopDhcpServer} network={remoteNetwork} wifi={wifiNetworks} onScanWifi={scanWifi} onToggleWifi={toggleWifiRadio} onConnectWifi={connectWifi} onAddHost={(host, port) => { const found = discovered.find(d => d.address === host); openNewTarget(host, port, 'sunrise', found?.mac ?? '', found?.interface ?? '') }} busy={busy} wifiScanning={scanning === 'wifi'}/>}</div>
+        <div className="page-view" hidden={page !== 'overview'}>{visitedPages.has('overview') && <OverviewPage hostInfo={hostInfo} target={selected} trusted={pinned} connected={sshReady} remote={remoteOverview} services={services} onAdd={() => openNewTarget()} onConnect={() => { void connectTarget() }} onPage={navPage} onQuick={() => navPage('network')} onKeyLogin={toggleKeyLogin} onPower={powerAction} busy={busy}/>}</div>
+        <div className="page-view" hidden={page !== 'network'}>{visitedPages.has('network') && <NetworkPage wired={<WiredPanel selected={selected} sshReady={sshReady} active={page === 'network'} runPrivileged={runPrivileged} onLog={log} onNotify={notify} onConnected={wiredConnected} onReconnectLater={reconnectLater}/>} network={remoteNetwork} wifi={wifiNetworks} onScanWifi={scanWifi} onToggleWifi={toggleWifiRadio} onConnectWifi={connectWifi} onAddHost={() => openNewTarget('', 22, localStorage.getItem('robolink-last-user') ?? 'hoson')} busy={busy} wifiScanning={scanning === 'wifi'}/>}</div>
+        <div className="page-view" hidden={page !== 'logview'}>{visitedPages.has('logview') && <LogViewerPage target={selected} connected={sshReady} runPrivileged={runPrivileged}/>}</div>
+        <div className="page-view" hidden={page !== 'tools'}>{visitedPages.has('tools') && <ToolsPage target={selected} connected={sshReady} active={page === 'tools'} runPrivileged={runPrivileged} onLog={log} onNotify={notify} onTerminal={command => { void runInTerminal(command) }}/>}</div>
         <div className="page-view" hidden={page !== 'services'}>{visitedPages.has('services') && <ServicesPage services={visibleServices} query={serviceQuery} setQuery={setServiceQuery} onAction={doServiceAction} busy={busy} scope={serviceScope} setScope={scope => { setServices([]); setServiceScope(scope) }} loading={pageLoading}/>}</div>
         <div className="page-view" hidden={page !== 'bluetooth'}>{visitedPages.has('bluetooth') && <BluetoothPage snapshot={bluetooth} onScan={scanBluetooth} onTogglePower={toggleBluetoothPower} onAction={bluetoothAction} busy={busy} scanning={scanning === 'bluetooth'}/>}</div>
         <div className="page-view" hidden={page !== 'audio'}>{visitedPages.has('audio') && <AudioPage snapshot={audio} sourceVolume={sourceVolume} sinkVolume={sinkVolume} setSourceVolume={setSourceVolume} setSinkVolume={setSinkVolume} onDefault={setDefaultAudio} onVolume={commitAudioVolume} onTest={playTestAudio} busy={busy}/>}</div>
         <div className="page-view" hidden={page !== 'desktop'}>{visitedPages.has('desktop') && <DesktopPage target={selected} sshReady={sshReady} active={page === 'desktop'} runPrivileged={runPrivileged} sudoPassword={() => sudoPasswordRef.current} onLog={log} onGoTerminal={() => navPage('terminal')}/>}</div>
         <div className="page-view" hidden={page !== 'terminal'}>{visitedPages.has('terminal') && <TerminalPage key={sessionId} sessionId={sessionId} exited={terminalExited} sshReady={sshReady} target={selected} theme={theme} onConnect={() => { void connectTarget() }} onDisconnect={disconnectTerminal} onRisk={setDangerLine} onPaste={setPastePreview} onError={setError}/>}</div>
         <div className="page-view" hidden={page !== 'logs'}>{visitedPages.has('logs') && <LogsPage logs={logs} onDiagnose={() => { void collectDiagnostics() }} canDiagnose={!!selected && sshReady && !busy} onClear={() => setConfirm({ title: '清空本地诊断记录？', description: '只删除 RoboLink 本机界面中的操作记录，不会影响机器人。', run: async () => { setLogs([]); setConfirm(null) } })}/>}</div>
-        <footer className="footer-note"><ShieldCheck size={14}/>本机地址仅按需临时添加 · SSH 使用独立 known_hosts · RoboLink v0.8.5 <span>·</span><span>{hostInfo?.os ?? 'Linux'}</span></footer>
+        <footer className="footer-note"><ShieldCheck size={14}/>网线经 NetworkManager 共享网口 · SSH 使用独立 known_hosts · RoboLink v0.9.0 <span>·</span><span>{hostInfo?.os ?? 'Linux'}</span></footer>
       </div>
     </main>
     {targetDialog && <TargetDialog value={targetDraft} setValue={setTargetDraft} onClose={() => setTargetDialog(false)} onSubmit={saveTarget} busy={busy}/>}
-    {addressDialog && <div className="modal-backdrop"><form className="modal-card" onSubmit={addTemporaryAddress}><div className="modal-title"><div><div className="section-kicker">LOCAL DIRECT LINK · SYSTEM AUTHORIZATION</div><h2>临时配置开发机网口 IPv4</h2></div><button type="button" className="icon-button" onClick={() => setAddressDialog(false)} aria-label="关闭"><X size={18}/></button></div><p className="modal-intro">网口 <strong>{addressDraft.interface}</strong> 对应的候选设备是 <strong>{addressDraft.peer}</strong>。网络报文通常无法给出真实子网掩码；普通地址默认 <code>/24</code>，IPv4 Link-local 默认 <code>/16</code>，请按机器人说明核对。</p><label>开发机临时地址/CIDR<input required value={addressDraft.cidr} onChange={event => setAddressDraft({ ...addressDraft, cidr: event.target.value })} placeholder="例如 192.168.127.1/24" autoComplete="off"/></label><p className="small-muted">地址保留到你在“RoboLink 添加的地址”里手动清理（或电脑重启）为止；断线、断开 SSH、关闭 RoboLink 都不会删除，方便直接重连。</p><div className="subtle-callout"><ShieldCheck size={15}/><span>继续后会显示系统授权窗口。RoboLink 会先检查地址冲突和重叠路由，再只给这张有线网卡增加一个 IPv4 地址；不会改默认路由、DNS、Wi-Fi 或机器人网络设置。</span></div><div className="modal-actions"><button type="button" className="button button-subtle" onClick={() => setAddressDialog(false)}>取消</button><button className="button button-primary" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin-icon" size={15}/> : <Check size={15}/>}确认并临时添加</button></div></form></div>}
     {keyDialog && selected && keyStatus && <HostKeyDialog target={selected} status={keyStatus} fingerprint={selectedFingerprint} setFingerprint={setSelectedFingerprint} checked={trustChecked} setChecked={setTrustChecked} onTrust={trustAndConnect} onClear={clearChangedPin} onClose={() => setKeyDialog(false)} busy={busy}/>}
     {wifiDialog && <div className="modal-backdrop"><form className="modal-card" onSubmit={submitWifiConnect}><div className="modal-title"><div><div className="section-kicker">ROBOT WI-FI · NETWORKMANAGER</div><h2>连接 {wifiDialog.network.ssid}</h2></div><button type="button" className="icon-button" onClick={() => setWifiDialog(null)} aria-label="关闭"><X size={18}/></button></div><p className="modal-intro">在机器人上执行 nmcli 连接，不切换到终端。直连网线的 SSH 走有线网段，连接 Wi-Fi 不会改变它；除非新 Wi-Fi 恰好与直连网线使用同一网段。</p>{wifiDialog.network.security ? <label className="form-field"><span>Wi-Fi 密码（{wifiDialog.network.security}）</span><input type="password" autoFocus value={wifiDialog.password} onChange={e => setWifiDialog({ ...wifiDialog, password: e.target.value })} placeholder="已保存过的网络可留空"/></label> : <p className="small-muted">开放网络，无需密码。</p>}<p className="small-muted">密码只通过 SSH 传给机器人上的 nmcli，RoboLink 不保存。若 NetworkManager 需要管理员权限，会再请你输入 sudo 密码。</p><div className="modal-actions"><button type="button" className="button button-subtle" onClick={() => setWifiDialog(null)}>取消</button><button className="button button-primary" disabled={busy}>{busy ? <LoaderCircle className="spin-icon" size={15}/> : <Wifi size={15}/>}连接</button></div></form></div>}
     {confirm && <ConfirmDialog confirm={confirm} busy={busy} onCancel={() => setConfirm(null)} onConfirm={async () => { setBusy(true); setError(''); try { await confirm.run() } catch (e) { setError(displayError(e)); setConfirm(null) } finally { setBusy(false) } }}/>}
     {sudoPrompt && <SudoDialog prompt={sudoPrompt} target={selected} onDone={password => { const p = sudoPrompt; setSudoPrompt(null); p.resolve(password) }}/>}
     {dangerLine && <ConfirmDialog confirm={{ title: '高风险终端命令', description: `目标：${selected?.username}@${selected?.host}\n命令：${dangerLine}\n\n此命令可能改变网络、服务或磁盘。确认后才会将回车发送到远端 Shell。`, danger: true, run: async () => { await terminalWriterRef.current?.confirmDangerous(); setDangerLine('') } }} onCancel={async () => { await terminalWriterRef.current?.cancelDangerous(); setDangerLine('') }} onConfirm={async () => { await terminalWriterRef.current?.confirmDangerous(); setDangerLine('') }}/>}
     {pastePreview && <ConfirmDialog confirm={{ title: '确认粘贴多行命令？', description: `目标：${selected?.username}@${selected?.host}\n\n${pastePreview.slice(0, 1600)}${pastePreview.length > 1600 ? '\n…（预览已截断）' : ''}\n\n粘贴内容可能包含多个会执行的命令。请先检查目标和每一行。`, danger: true, run: async () => { await terminalWriterRef.current?.confirmPaste(); setPastePreview('') } }} onCancel={async () => { await terminalWriterRef.current?.cancelPaste(); setPastePreview('') }} onConfirm={async () => { await terminalWriterRef.current?.confirmPaste(); setPastePreview('') }}/>}
-    {dhcpDialog && <DhcpSubnetDialog dialog={dhcpDialog} setDialog={setDhcpDialog} onConfirm={() => { void confirmDhcp() }} onCancel={cancelDhcp}/>}
-    {tempDialog && <TempAddressDialog dialog={tempDialog} setDialog={setTempDialog} onConfirm={() => { void confirmTemp() }} onCancel={cancelTemp}/>}
-    {linkDialog && <LinkConnectDialog dialog={linkDialog} setDialog={setLinkDialog} onConnect={clear => { void runLinkConnect(clear) }} onClose={() => setLinkDialog(null)}/>}
     {diagnostics && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setDiagnostics(null) }}><div className="modal-card diagnostics-modal"><div className="modal-title"><div><h2>板端诊断</h2></div><button className="icon-button" onClick={() => setDiagnostics(null)} aria-label="关闭"><X size={18}/></button></div><p className="modal-intro">已保存到 <code>{diagnostics.path}</code>（{(diagnostics.bytes / 1024).toFixed(0)} KB）</p><pre className="diagnostics-preview">{diagnostics.preview}</pre><div className="modal-actions"><button className="button button-subtle" onClick={() => { void navigator.clipboard?.writeText(diagnostics.preview).then(() => notify('已复制')) }}>复制内容</button><button className="button button-primary" onClick={() => setDiagnostics(null)}>完成</button></div></div></div>}
     {toast && <div className="toast"><Check size={16}/>{toast}</div>}
   </div>
@@ -1103,10 +764,6 @@ const linkKind = (host: string, interfaces: HostInterface[]): 'wired' | 'wireles
   }
   return 'wired'
 }
-// A board that has no address yet still broadcasts DHCP requests naming the address it wants (often a
-// lease from another network). Such a candidate is only a wish: nothing answers at that IP until a DHCP
-// server on this cable hands it out.
-const onlyRequested = (h: DiscoveredHost) => !h.address.includes(':') && h.source.split('、').every(part => part.includes('DHCP')) && h.arpReachable !== true && !(h.portChecked && h.portOpen)
 const ARP_GONE = '没有任何 ARP 应答'
 // Whether an IPv4 host lies inside one of the interface's subnets.
 const reachesVia = (host: string, iface: HostInterface) => {
@@ -1132,13 +789,13 @@ function OverviewPage({ hostInfo, target, trusted, connected, remote, services, 
     <section className="main-column">
       <section className="panel connection-card real-connection"><div className="panel-heading"><div><div className="section-kicker">DIRECT ETHERNET · NO INTERMEDIARY</div><h2>{target ? `${target.name} · ${target.host}` : '添加机器人 SSH 目标'}</h2></div><span className={`connected-pill ${connected ? '' : 'not-connected'}`}><span/>{connected ? '已连接' : trusted ? '指纹已固定' : '未连接'}</span></div>
         <div className="connection-map"><div className="endpoint"><div className="endpoint-icon host"><MonitorGlyph/></div><div><strong>本机</strong><small>{hostInfo?.hostname ?? '读取中…'}</small></div></div><div className={`link-track ${connected ? 'live' : ''} ${link === 'wireless' ? 'wireless' : ''}`}><div className="link-line"/><div className="link-chip">{link === 'wireless' ? <Wifi size={14}/> : <Cable size={14}/>}{link === 'wireless' ? '无线直连' : '网线直连'}</div></div><div className="endpoint"><div className="endpoint-icon robot"><Cpu size={21}/></div><div><strong>{target?.name ?? 'Linux 机器人'}</strong><small>{target ? `${target.username}@${target.host}:${target.port}` : '未配置目标'}</small></div></div></div>
-        <div className="connection-footer"><span><ShieldCheck size={14}/>{trusted ? target?.keyLogin ? '指纹已固定 · 免密已启用' : '主机指纹已固定' : '连接前需要核验 SSH 指纹'}</span><span className="footer-actions">{!connected && <button onClick={onQuick} disabled={busy}>一键直连 <Zap size={14}/></button>}<button onClick={target ? onConnect : onAdd}>{!target ? '添加 SSH 目标' : connected ? '打开终端' : '连接'} <ArrowUpRight size={14}/></button></span></div></section>
-      {!target && <div className="first-run-card"><div className="first-run-icon"><Cable size={22}/></div><div><strong>添加第一台机器人</strong><p>插好网线后点一键直连，会自动找到开发板并配置本机地址。</p></div><span className="first-run-actions"><button className="button button-primary" onClick={onQuick} disabled={busy}><Zap size={15}/>一键直连</button><button className="button button-subtle" onClick={onAdd}>手动添加</button></span></div>}
+        <div className="connection-footer"><span><ShieldCheck size={14}/>{trusted ? target?.keyLogin ? '指纹已固定 · 免密已启用' : '主机指纹已固定' : '连接前需要核验 SSH 指纹'}</span><span className="footer-actions">{!connected && <button onClick={onQuick} disabled={busy}>网线连接 <Cable size={14}/></button>}<button onClick={target ? onConnect : onAdd}>{!target ? '添加 SSH 目标' : connected ? '打开终端' : '连接'} <ArrowUpRight size={14}/></button></span></div></section>
+      {!target && <div className="first-run-card"><div className="first-run-icon"><Cable size={22}/></div><div><strong>添加第一台机器人</strong><p>插好网线后打开网线连接向导：电脑给机器人分配地址、按 MAC 找到它并登录。</p></div><span className="first-run-actions"><button className="button button-primary" onClick={onQuick} disabled={busy}><Cable size={15}/>网线连接</button><button className="button button-subtle" onClick={onAdd}>手动添加</button></span></div>}
       {target && !trusted && <div className="network-warning"><div className="warning-icon"><LockKeyhole size={17}/></div><div><strong>尚未验证 SSH 指纹</strong><p>可在机器人上运行 <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> 比对。</p></div><button className="button button-subtle" onClick={onConnect}>查看指纹</button></div>}
       <div className="metric-grid real-metrics"><Metric label="系统服务" value={trusted ? `${services.filter(s => s.active === 'active').length} / ${services.length}` : '未连接'} detail={trusted && failed.length ? `${failed.length} 个异常` : ''} tone="green" icon={Server} onClick={() => onPage('services')}/><Metric label="机器人 Wi-Fi" value="查看" detail="" tone="blue" icon={Wifi} onClick={() => onPage('network')}/><Metric label="机器人蓝牙" value="查看" detail="" tone="violet" icon={Bluetooth} onClick={() => onPage('bluetooth')}/><Metric label="音频设备" value="查看" detail="" tone="amber" icon={AudioLines} onClick={() => onPage('audio')}/></div>
       <section className="panel service-panel"><div className="panel-heading"><div><div className="section-kicker">SYSTEMD</div><h2>服务概况</h2></div><button className="text-button" onClick={() => onPage('services')}>查看服务 <ChevronRight size={15}/></button></div>{!trusted ? <EmptyState text="连接后显示服务状态。"/> : services.length ? services.slice(0,5).map(s => <div className="service-row real-service-row" key={s.name}><div className="service-name-cell"><span className={`service-icon ${s.active === 'active' ? 'is-running' : 'is-stopped'}`}><Zap size={15}/></span><span><strong>{s.name}</strong><small>{s.description}</small></span></div><span className={`state-label ${s.active === 'active' ? 'state-ok' : 'state-down'}`}><i/>{s.active} · {s.subState}</span><span className="uptime-text">{s.enabled}</span></div>) : <EmptyState text="未读到 systemd 服务，或当前用户无权读取。"/>}</section>
     </section>
-    <aside className="right-column"><section className="panel health-panel"><div className="panel-heading"><div><div className="section-kicker">ROBOT HEALTH</div><h2>机器人状态</h2></div><span className="small-muted">{remote ? '实时读取' : '连接后读取'}</span></div>{remote ? <div className="remote-health"><HealthRow icon={Cpu} label="主机名" value={remote.hostname} sub={remote.uptime} percent={100} color="green"/><HealthRow icon={Gauge} label="系统负载" value={remote.load} sub="1 / 5 / 15 分钟" percent={Math.min(100, parseFloat(remote.load) * 25 || 0)} color="blue"/><HealthRow icon={HardDrive} label="可用内存" value={`${formatMemory(remote.memoryAvailableKb)} / ${formatMemory(remote.memoryTotalKb)}`} sub="/proc/meminfo" percent={remote.memoryTotalKb && remote.memoryAvailableKb ? 100 - remote.memoryAvailableKb / remote.memoryTotalKb * 100 : 0} color="violet"/>{remote.temperatureC != null && <HealthRow icon={Zap} label="CPU 温度" value={`${remote.temperatureC.toFixed(1)}°C`} sub="thermal zone" percent={Math.min(100,remote.temperatureC)} color="amber"/>}</div> : <EmptyState text="连接后显示主机名、负载和内存。"/>}<div className="health-time"><Clock3 size={13}/>{remote ? `运行时间 · ${remote.uptime}` : '未创建远端会话'}</div></section>
+    <aside className="right-column"><section className="panel health-panel"><div className="panel-heading"><div><div className="section-kicker">ROBOT HEALTH</div><h2>机器人状态</h2></div><span className="small-muted">{remote ? '实时读取' : '连接后读取'}</span></div>{remote ? <div className="remote-health"><HealthRow icon={Cpu} label="主机名" value={remote.hostname} sub={remote.uptime} percent={100} color="green"/><HealthRow icon={Gauge} label="CPU 占用率" value={remote.cpuPercent != null ? `${remote.cpuPercent.toFixed(1)}%` : '—'} sub={`${remote.cpuCores ? `${remote.cpuCores} 核 · ` : ''}负载 ${remote.load.split(',')[0] ?? remote.load}`} percent={remote.cpuPercent ?? 0} color="blue"/><HealthRow icon={HardDrive} label="可用内存" value={`${formatMemory(remote.memoryAvailableKb)} / ${formatMemory(remote.memoryTotalKb)}`} sub="/proc/meminfo" percent={remote.memoryTotalKb && remote.memoryAvailableKb ? 100 - remote.memoryAvailableKb / remote.memoryTotalKb * 100 : 0} color="violet"/>{remote.temperatureC != null && <HealthRow icon={Zap} label="CPU 温度" value={`${remote.temperatureC.toFixed(1)}°C`} sub="thermal zone" percent={Math.min(100,remote.temperatureC)} color="amber"/>}</div> : <EmptyState text="连接后显示主机名、CPU 占用率和内存。"/>}<div className="health-time"><Clock3 size={13}/>{remote ? `运行时间 · ${remote.uptime}` : '未创建远端会话'}</div></section>
       <section className="panel quick-panel"><div className="panel-heading"><div><div className="section-kicker">QUICK ACCESS</div><h2>快速调试</h2></div></div><QuickAction icon={Terminal} title="打开 SSH 终端" detail={connected ? '已连接' : '需先连接'} onClick={() => onPage('terminal')}/><QuickAction icon={ListChecks} title="检查 systemd 服务" detail={trusted ? `${services.length} 项` : '连接后读取'} onClick={() => onPage('services')}/><QuickAction icon={FileClock} title="查看诊断记录" detail="本机操作历史" onClick={() => onPage('logs')}/>{target && trusted && <QuickAction icon={LockKeyhole} title="免密连接" detail={target.keyLogin ? '已启用' : '未启用'} onClick={onKeyLogin}/>}{target && connected && <><QuickAction icon={RefreshCw} title="重启开发板" detail="重启后自动连回" onClick={() => onPower('reboot')}/><QuickAction icon={Power} title="关机" detail="上电后自动连回" onClick={() => onPower('poweroff')}/></>}</section>
       <section className="safety-note"><div className="safety-icon"><ShieldCheck size={17}/></div><div><strong>安全默认值</strong><p>本机默认只读，配置需确认；host key 独立固定；不保存 SSH 或 Wi-Fi 密码。</p></div></section>
     </aside>
@@ -1150,115 +807,15 @@ function HealthRow({ icon: Icon, label, value, sub, percent, color }: { icon: ty
 function QuickAction({ icon: Icon, title, detail, onClick }: { icon: typeof Terminal; title: string; detail: string; onClick: () => void }) { return <button className="quick-action" onClick={onClick}><span className="quick-icon blue"><Icon size={17}/></span><span><strong>{title}</strong><small>{detail}</small></span><ChevronRight size={16}/></button> }
 function EmptyState({ text }: { text: string }) { return <div className="empty-state"><Activity size={17}/><span>{text}</span></div> }
 
-function NetworkPage({ hostInfo, interfaces, selectedInterface, setSelectedInterface, scanNic, setScanNic, scanPort, setScanPort, options, setOptions, report, discovered, ownedAddresses, onScan, linkScan, linkScanning, onFindRobots, onLinkConnect, targets, wizard, onRetryWizard, onUseIpv6, onCloseWizard, tempTarget, onUndoTemp, onAddAddress, onDhcpFor, onRemoveAddress, onCleanupAddresses, dhcpStatuses, dhcpInterface, setDhcpInterface, dhcpCidr, setDhcpCidr, onQueryDhcp, onStartDhcp, onStopDhcp, network, wifi, onScanWifi, onToggleWifi, onConnectWifi, onAddHost, busy, wifiScanning }: { hostInfo: HostInfo | null; interfaces: HostInterface[]; selectedInterface: string; setSelectedInterface: (v: string) => void; scanNic: string; setScanNic: (v: string) => void; scanPort: string; setScanPort: (v: string) => void; options: DiscoveryOptions; setOptions: (v: DiscoveryOptions) => void; report: DiscoveryReport | null; discovered: DiscoveredHost[]; ownedAddresses: OwnedNetworkAddress[]; onScan: () => void; onQuick: () => void; linkScan: LinkScan | null; linkScanning: boolean; onFindRobots: () => void; onLinkConnect: (peer: LinkPeer) => void; targets: Target[]; wizard: Wizard | null; onRetryWizard: () => void; onUseIpv6: () => void; onCloseWizard: () => void; tempTarget: Target | null; onUndoTemp: (t: Target) => void; onAddAddress: (host: DiscoveredHost) => void; onDhcpFor: (host: DiscoveredHost) => void; onRemoveAddress: (entry: OwnedNetworkAddress) => void; onCleanupAddresses: () => void; dhcpStatuses: DhcpStatus[] | null; dhcpInterface: string; setDhcpInterface: (v: string) => void; dhcpCidr: string; setDhcpCidr: (v: string) => void; onQueryDhcp: () => void; onStartDhcp: () => void; onStopDhcp: (entry: DhcpStatus) => void; network: RemoteNetwork | null; wifi: WifiNetwork[]; onScanWifi: () => void; onToggleWifi: (v: boolean) => void; onConnectWifi: (n: WifiNetwork) => void; onAddHost: (host?: string, port?: number) => void; busy: boolean; wifiScanning: boolean }) {
-  const selectedLink = interfaces.find(i => i.name === selectedInterface)
-  const setOption = (key: keyof DiscoveryOptions, checked: boolean) => setOptions({ ...options, [key]: checked })
-  const toggle = (key: keyof DiscoveryOptions, title: string, description: string) => <label className="strategy-option" key={key}><input type="checkbox" checked={options[key]} onChange={e => setOption(key, e.target.checked)} disabled={busy}/><span><strong>{title}</strong><small>{description}</small></span></label>
-  const sourceEnabled = options.arpSweep || options.passiveArp || options.passiveDhcp || options.passiveIpv6 || options.mdns || options.ipv4LinkLocal || options.ipv6LinkLocal
-  const dhcpLinkReady = interfaces.some(i => i.name === dhcpInterface && i.carrier)
-  const dhcpLabel = dhcpStatuses === null ? '默认不开启 · 状态未查询' : dhcpStatuses.some(s => s.running) ? `${dhcpStatuses.filter(s => s.running).length} 个运行中` : '已查询 · 当前无运行服务'
-  const portStatus = (host: DiscoveredHost) => !host.portChecked ? 'TCP 未探测（未选择或未执行）' : host.portOpen ? `TCP/${host.port} 可达` : host.routeReady ? `已探测 TCP/${host.port}，未连接；这不代表设备离线` : `已探测 TCP/${host.port}，本机路由未指向此接口；不能据此判断设备离线`
+function NetworkPage({ wired, network, wifi, onScanWifi, onToggleWifi, onConnectWifi, onAddHost, busy, wifiScanning }: { wired: ReactNode; network: RemoteNetwork | null; wifi: WifiNetwork[]; onScanWifi: () => void; onToggleWifi: (v: boolean) => void; onConnectWifi: (n: WifiNetwork) => void; onAddHost: () => void; busy: boolean; wifiScanning: boolean }) {
   return <div className="page-stack">
-    {wizard && <Ipv4Wizard wizard={wizard} onRetry={onRetryWizard} onUseIpv6={onUseIpv6} onClose={onCloseWizard} onUndo={tempTarget && tempTarget.id === wizard.targetId ? () => onUndoTemp(tempTarget) : undefined}/>}
-    {tempTarget && (!wizard || wizard.targetId !== tempTarget.id) && <section className="panel temp-address-strip"><Clock3 size={16}/><span><strong>{tempTarget.link?.tempCidr}</strong> 是 RoboLink 临时加在 {tempTarget.hostname ?? tempTarget.name} {tempTarget.link?.robotDevice ?? ''} 上的地址<span className="current-badge muted-badge">重启失效</span></span><button className="button button-subtle push-right" onClick={() => onUndoTemp(tempTarget)}>撤销</button></section>}
-    <LinkFinder scan={linkScan} scanning={linkScanning} onFind={onFindRobots} onConnect={onLinkConnect} targets={targets}/>
-    <section className="panel detail-panel"><div className="panel-heading"><div className="heading-icon cable-bg"><Cable size={18}/></div><div><div className="section-kicker">LOCAL LINUX HOST · MULTI-NIC</div><h2>开发机有线网卡</h2></div><span className="small-muted push-right">{hostInfo?.hostname ?? '读取中'}</span></div>
-      {!interfaces.length ? <EmptyState text="未检测到物理有线网卡。请插入网线或检查网络设备。"/> : <div className="interface-cards">{interfaces.map(i => <button type="button" className={`interface-card ${selectedInterface === i.name ? 'selected' : ''}`} key={i.name} onClick={() => setSelectedInterface(i.name)} disabled={busy}><span className="interface-card-top"><Cable size={15}/><strong>{i.name}</strong><i className={i.carrier ? 'carrier-up' : 'carrier-down'}/></span><span>{i.carrier ? '物理链路已连接' : '无物理链路'}</span><small>{i.ipv4.join(' · ') || '未配置 IPv4'}{i.mac ? ` · ${i.mac}` : ''}</small></button>)}</div>}
-      <div className={`direct-link-state ${selectedLink?.carrier ? 'ready' : 'needs-setup'}`}><Cable size={16}/><div><strong>{!selectedLink ? '先选择直连接口' : !selectedLink.carrier ? '尚未检测到所选网口链路' : !selectedLink.ipv4.length ? '网线已连通；开发机网口暂时没有 IPv4 地址' : '直连接口已配置 IPv4'}</strong><p>{!selectedLink ? '选择用于本机临时地址等设置的物理以太网口；扫描网卡可以单独选择。' : !selectedLink.carrier ? '所选网口目前没有链路；检查机器人电源、网线两端。' : !selectedLink.ipv4.length ? '可被动发现候选；只有点击并确认后才会给此接口临时配置 IPv4。' : `当前网口地址：${selectedLink.ipv4.join(' · ')}。`}</p>{selectedLink?.carrier && <button className="text-button" onClick={() => onAddHost()}>我已知道机器人 IP / 主机名，手动添加 <ChevronRight size={14}/></button>}</div></div>
-      <details className="legacy-scan"><summary>IPv4 扫描与直连 DHCP（备用）</summary><div className="legacy-scan-body"><div className="network-warning"><div className="warning-icon"><AlertTriangle size={18}/></div><div><strong>发现、验证与网络配置彼此独立</strong><p>扫描不会修改本机或机器人网络。网线直连时默认对常见开发板网段（含 192.168.0.0/16 与 169.254/16）发送 ARP 地址探测，即使开发板不主动发包、本机网口没有 IPv4 也能找到它；承载默认路由的接口（接了路由器/局域网）只扫描本机所在网段。</p></div></div>
-      <div className="connection-steps"><strong>发现边界</strong><ol><li>主动 ARP 扫描：以 0.0.0.0 为源地址发送 ARP 探测（RFC 5227），Linux 开发板会为自己的 IP 应答，无需开发板重启或主动发包。</li><li>被动监听 ARP（包括 gratuitous/probe）、DHCP Discover/Request、IPv6 ND 与 mDNS，可作为补充，均可单独选择。</li><li>ICMP 与指定单一 TCP/SSH 端口只验证已有候选；TCP 默认端口 22，需要本机网口与开发板同网段后才能验证。</li><li>可分别选择扫描所有物理有线网口或单张网卡；此选择独立于本机地址配置网卡。</li></ol></div>
-      <details className="strategy-panel"><summary>发现策略（展开说明与选择）</summary><div className="strategy-groups"><fieldset><legend>A0 · 主动 ARP 扫描（推荐）</legend>{toggle('arpSweep','常见开发板网段 ARP 扫描（默认开）','对本机网段及 192.168.1/0/127/137/55、10.42.0 等约 30 个常见 /24 发送 ARP 探测；开发板静默时也能发现。')}{toggle('arpSweepDeep','网线直连深度扫描（默认开）','额外覆盖整个 192.168.0.0/16（勾选 IPv4 Link-Local 时含 169.254/16），约 5 秒发完；承载默认路由的接口自动跳过。')}</fieldset><fieldset><legend>A · 被动发现来源</legend>{toggle('passiveArp','被动 ARP（默认开）','监听 ARP 请求、应答、gratuitous ARP 与 probe；只将可判定的设备候选列出。')}{toggle('passiveDhcp','DHCP Discover / Request（默认开）','观察 DHCP 请求及本应用的 DHCPACK 日志缓存线索；不会启动 DHCP 服务，缓存仍需复验。')}{toggle('passiveIpv6','IPv6 Neighbor Discovery（默认开）','被动观察 IPv6 ND 消息与邻居线索。')}{toggle('mdns','mDNS（默认开）','观察本链路 mDNS 报文的源 IP/MAC；不确认所有广告主机记录。')}</fieldset><fieldset><legend>B · 对候选地址主动验证</legend>{toggle('activeArp','候选地址 ARP 验证（默认开）','仅对发现得到的候选地址进行 ARP 验证，不枚举或探测任意 IPv4 段。')}{toggle('icmp','ICMP 辅助验证（默认关）','对候选地址发送 ICMP 探测；不回应不等于设备离线。')}{toggle('tcp','单一 TCP / SSH 端口（默认 22）','只对候选地址检查下方指定的一个端口；无路由或端口不通都不能证明设备离线。')}</fieldset><fieldset><legend>D · Link-Local 设备候选</legend>{toggle('ipv4LinkLocal','IPv4 Link-Local（默认开）','识别 169.254/16 范围候选；需要配置本机地址时默认建议 /16。')}{toggle('ipv6LinkLocal','IPv6 Link-Local（默认开）','读取邻居并发送受限 IPv6 全节点探测；fe80::/10 候选保留 %scope，不回应不代表离线。')}</fieldset></div><p className="strategy-footnote">至少勾选一种 A0/A 类来源或 D 类 Link-Local；B 类验证选项本身不构成发现来源。策略会保存在本机浏览器存储中。</p></details>
-      <div className="scan-controls scan-controls-expanded"><label className="scan-port-field"><span>扫描接口</span><select aria-label="选择发现扫描网卡" value={scanNic} onChange={e => setScanNic(e.target.value)} disabled={busy}><option value="">全部物理有线网卡</option>{interfaces.map(i => <option key={i.name} value={i.name}>{i.name}{i.carrier ? ' · 链路已连接' : ''}</option>)}</select></label><label className="scan-port-field"><span>SSH TCP 单端口</span><input aria-label="SSH TCP 探测端口" type="number" min="1" max="65535" step="1" value={scanPort} onChange={event => setScanPort(event.target.value)} disabled={busy || !options.tcp}/></label><button className="button button-primary" onClick={onScan} disabled={busy || !interfaces.length || !sourceEnabled || (options.tcp && (!Number.isInteger(Number(scanPort)) || Number(scanPort) < 1 || Number(scanPort) > 65535))}>{busy ? <LoaderCircle className="spin-icon" size={15}/> : <Search size={15}/>}开始发现</button><span className="small-muted">主动扫描与监听约 8 秒，随后按已选策略验证候选</span></div>
-      {(report?.skippedInterfaces.length || report?.warnings.length) ? <div className="report-notes">{report.skippedInterfaces.map((item, i) => <p key={`skip-${i}`}><strong>未扫描接口：</strong>{item}</p>)}{report.warnings.map((item, i) => <p key={`warn-${i}`}><strong>发现提示：</strong>{item}</p>)}</div> : null}
-      {report && <div className="discovery-list"><div className="section-kicker">发现报告 · {discovered.length} 个候选</div>{discovered.length ? discovered.map((host, index) => <div className="discovered-row" key={`${host.interface}-${host.address}-${host.mac}-${index}`}><span className="wifi-small-icon"><Signal size={16}/></span><span className="discovered-copy"><strong>{host.address}</strong><small>{host.interface} · MAC {host.mac || '未报告'} · 来源 {host.source}（{host.confidence}）</small>{onlyRequested(host) && <small className="requested-note">开发板正在请求这个地址，还没有拿到；需要直连 DHCP 给它分配</small>}{(host.ipv4?.length || host.ipv6?.length) ? <small>IPv4 {host.ipv4?.join('、') || '—'} · IPv6 {host.ipv6?.join('、') || '—'}</small> : null}<small>接口路由：{host.routeReady ? '已就绪' : '未就绪/未确认'} · 主动验证：ARP {host.arpReachable == null ? '未提供结果' : host.arpReachable ? '可达' : '未回应'} · ICMP {host.icmpReachable == null ? '未探测/未提供' : host.icmpReachable ? '可达' : '未回应'} · {portStatus(host)}</small></span><div className="discovery-actions">{onlyRequested(host) ? <button className="button button-primary" onClick={() => onDhcpFor(host)} disabled={busy}>启动直连 DHCP</button> : <button className="button button-subtle" onClick={() => { if (!host.address.includes(':') && !host.routeReady) onAddAddress(host); else onAddHost(host.address, host.port) }} disabled={busy} title={!host.address.includes(':') && !host.routeReady ? '本机网口还没有与开发板同网段的地址；RoboLink 会自动挑一个不冲突的地址' : undefined}>{!host.address.includes(':') && !host.routeReady ? '自动配置本机 IP 并添加' : '添加为 SSH 主机'}</button>}</div></div>) : <EmptyState text={dhcpStatuses?.some(s => s.running) ? '没有候选地址。直连 DHCP 已在运行；若开发板仍持有其他网络的旧租约，它可能不会立即请求新地址。请重启开发板或重新插拔网线触发 DHCP，然后重新扫描。' : '没有候选地址。静态 IP 设备若未发报文，可能需要从设备资料手动添加；扫描不保证发现任意地址。'}/>}</div>}
-      {discovered.some(host => !host.address.includes(':') && !onlyRequested(host)) && <div className="subtle-callout"><Activity size={15}/><span>已发现 IPv4 地址时，通常无需 DHCP；TCP 未探测或不通不代表机器人离线。</span></div>}
-      <details className="dhcp-panel"><summary>直连 DHCP 服务 <span className={`dhcp-state ${dhcpStatuses === null ? '' : dhcpStatuses.some(s => s.running) ? 'active' : ''}`}>{dhcpLabel}</span></summary><div className="dhcp-content"><div className="subtle-callout"><AlertTriangle size={15}/><span>服务默认关闭且扫描不会启动它。只用于专接机器人的接口；不给网关/DNS、不共享上网。可能影响该以太网口上已有 DHCP 设备。启动前必须确认直连接口；若已发现机器人静态 IP，通常无需 DHCP。</span></div><div className="dhcp-controls"><label className="scan-port-field"><span>DHCP 有线网卡</span><select aria-label="选择直连 DHCP 网卡" value={dhcpInterface} onChange={e => setDhcpInterface(e.target.value)} disabled={busy}><option value="">选择物理有线网卡…</option>{interfaces.map(i => <option key={i.name} value={i.name}>{i.name}{i.carrier ? ' · 链路已连接' : ''}</option>)}</select></label><label className="scan-port-field dhcp-cidr"><span>本机私网 IPv4 /24（地址须避开 .10–.200）</span><input aria-label="直连 DHCP 本机 IPv4 CIDR" value={dhcpCidr} onChange={e => setDhcpCidr(e.target.value)} disabled={busy} placeholder="192.168.77.1/24"/></label><button className="button button-subtle" onClick={onQueryDhcp} disabled={busy}><RefreshCw size={14}/>查看状态</button><button className="button button-primary" onClick={onStartDhcp} disabled={busy || !dhcpLinkReady}><Play size={14}/>确认后启动…</button></div><p className="small-muted">状态未查询时不推断服务已停止。查询可识别本应用记录及遗留服务；实际 CIDR/接口约束由后端再次验证。</p>{dhcpStatuses !== null && <div className="dhcp-status-list">{dhcpStatuses.length ? dhcpStatuses.map((entry, i) => <div className="dhcp-status-row" key={`${entry.interface}-${entry.id}-${i}`}><span><strong>{entry.interface} · {entry.cidr}</strong><small>{entry.running ? '运行中' : '未运行'} · {entry.owned ? 'RoboLink 记录/管理' : '非本应用记录'}{entry.id ? ` · ${entry.id}` : ''}{entry.message ? ` · ${entry.message}` : ''}</small></span>{(entry.running || entry.owned) && <button className="button button-danger" onClick={() => onStopDhcp(entry)} disabled={busy}><Power size={14}/>{entry.running ? '停止并清理' : '清理记录'}</button>}</div>) : <EmptyState text="查询完成：未发现直连 DHCP 服务记录。"/>}</div>}</div></details>
-      </div></details>
-      {ownedAddresses.length > 0 && <div className="owned-addresses"><div className="owned-addresses-heading"><div><div className="section-kicker">ROBOlink OWNED · LOCAL IPv4</div><strong>RoboLink 添加的地址</strong></div><button className="button button-subtle" onClick={onCleanupAddresses} disabled={busy}><Trash2 size={14}/>全部清理</button></div>{ownedAddresses.map(entry => <div className="owned-address-row" key={`${entry.interface}-${entry.cidr}`}><span><strong>{entry.cidr}</strong><small>{entry.interface} · 对端 {entry.peer} · 保留到手动清理</small></span><button className="icon-button" title="清理此地址" aria-label={`清理 ${entry.cidr}`} onClick={() => onRemoveAddress(entry)} disabled={busy}><Trash2 size={15}/></button></div>)}</div>}
-    </section>
+    {wired}
+    <div className="manual-add-row"><span className="small-muted">机器人在局域网里、已知道 IP？</span><button className="text-button" onClick={onAddHost}>手动添加 SSH 目标 <ChevronRight size={14}/></button></div>
     <section className="panel detail-panel"><div className="panel-heading"><div className="heading-icon wifi-bg"><Wifi size={18}/></div><div><div className="section-kicker">ROBOT ONLY · NETWORKMANAGER</div><h2>机器人 Wi-Fi</h2></div>{network?.supported && <span className={`connected-pill ${network.wifiEnabled ? '' : 'not-connected'} push-right`}><span/>{network.wifiEnabled ? '无线已开启' : '无线已关闭'}</span>}</div>
       {!network ? <EmptyState text="连接机器人并固定 SSH 指纹后读取 NetworkManager 状态。"/> : !network.supported ? <EmptyState text={network.note ?? '机器人没有可用的 NetworkManager/nmcli。'}/> : <><div className="remote-device-list">{network.devices.filter(d => d.kind.toLowerCase().includes('wifi') || d.kind.toLowerCase().includes('wireless')).map(d => <InfoRow key={d.device} label={`${d.device} · ${d.kind}`} value={`${d.state}${d.connection ? ` · ${d.connection}` : ''}`}/>)}</div><div className="wifi-actions"><div className="section-kicker">AVAILABLE NETWORKS</div><div className="inline-actions"><button className="button button-subtle" onClick={onScanWifi} disabled={wifiScanning}>{wifiScanning ? <LoaderCircle className="spin-icon" size={14}/> : <RefreshCw size={14}/>}{wifiScanning ? '扫描中…' : '扫描机器人 Wi-Fi'}</button><button className="button button-subtle" onClick={() => onToggleWifi(!network.wifiEnabled)} disabled={busy}><Power size={14}/>{network.wifiEnabled ? '关闭无线…' : '开启无线…'}</button></div></div><div className="wifi-list">{wifi.map((w, i) => <div className="wifi-row real-wifi-row" key={`${w.ssid}-${i}`}><span className="wifi-small-icon"><Wifi size={16}/></span><span className="wifi-row-copy"><strong>{w.ssid || '(隐藏网络)'} {w.inUse && <span className="current-badge">当前网络</span>}</strong><small>{w.security || '开放网络'} · 信号 {w.signal}%</small></span><button className="button button-subtle" onClick={() => onConnectWifi(w)} disabled={busy}>{w.inUse ? '重新连接…' : '连接…'}</button></div>)}</div></>}
       <div className="subtle-callout"><AlertTriangle size={15}/><span>Wi-Fi 操作只在机器人执行。连接/关闭无线可能中断 SSH；需要密码时通过远端 nmcli 交互提示输入，不由 RoboLink 保存。</span></div>
     </section>
   </div>
-}
-function LinkFinder({ scan, scanning, onFind, onConnect, targets }: { scan: LinkScan | null; scanning: boolean; onFind: () => void; onConnect: (peer: LinkPeer) => void; targets: Target[] }) {
-  return <section className="panel detail-panel link-finder"><div className="panel-heading"><div className="heading-icon cable-bg"><Search size={18}/></div><div><h2>寻找机器人</h2><p className="link-finder-sub">在插着网线的网口上寻找机器人，不需要知道它的 IP，也不需要管理员权限。</p></div><button className="button button-primary push-right" onClick={onFind} disabled={scanning}>{scanning ? <LoaderCircle className="spin-icon" size={15}/> : <Search size={15}/>}{scanning ? '寻找中…' : '寻找机器人'}</button></div>
-    {scan && <div className="link-peers">{scan.peers.length ? scan.peers.map(peer => {
-      const known = targets.find(t => t.id === peer.knownTargetId)
-      return <div className={`link-peer ${peer.isRobot ? 'robot' : ''}`} key={`${peer.interface}-${peer.linkLocal}`}><span className="link-peer-icon">{peer.isRobot ? <Cpu size={18}/> : <Network size={18}/>}</span><span className="link-peer-copy"><strong>{peer.hostname ?? '未知主机名'}{peer.isRobot && <span className="current-badge">机器人</span>}{known && <span className="current-badge muted-badge">已保存</span>}</strong><small>{peer.interface} · MAC {peer.mac ?? '未知'} · {peer.linkLocal}</small><small>{peer.sshOpen ? `SSH 可用${peer.sshBanner ? ` · ${peer.sshBanner}` : ''}` : '没有 SSH 服务'}</small></span><button className={`button ${peer.isRobot ? 'button-primary' : 'button-subtle'}`} onClick={() => onConnect(peer)} disabled={!peer.sshOpen}>连接…</button></div>
-    }) : <EmptyState text={scan.interfaces.length ? `${scan.interfaces.join('、')} 上没有发现设备。请确认机器人已开机、网口指示灯亮。` : '没有插着网线的有线网口。'}/>}
-    {scan.skipped.length > 0 && <p className="small-muted">未寻找：{scan.skipped.join('；')}</p>}</div>}
-  </section>
-}
-function Ipv4Wizard({ wizard, onRetry, onUseIpv6, onClose, onUndo }: { wizard: Wizard; onRetry: () => void; onUseIpv6: () => void; onClose: () => void; onUndo?: () => void }) {
-  const icon = (s: StepStatus) => s === 'done' ? <Check size={14}/> : s === 'fail' ? <X size={14}/> : s === 'running' ? <LoaderCircle className="spin-icon" size={14}/> : s === 'skip' ? <span className="wizard-dash"/> : null
-  const temp = wizard.steps[3].status === 'done'
-  return <section className={`panel detail-panel ipv4-wizard ${wizard.state}`}>
-    <div className="panel-heading"><div className="heading-icon cable-bg"><Network size={18}/></div><div><h2>获取机器人 IPv4</h2><p className="link-finder-sub">{wizard.name} · {wizard.peer.interface}</p></div>{wizard.state !== 'running' && <button className="icon-button push-right" onClick={onClose} aria-label="关闭"><X size={16}/></button>}</div>
-    <ol className="wizard-steps">{wizard.steps.map((s, i) => <li key={i} className={`wizard-step ${s.status}`}><span className="wizard-icon">{icon(s.status) ?? <span className="wizard-num">{i + 1}</span>}</span><span className="wizard-copy"><strong>{WIZARD_TITLES[i]}{i === 3 && temp && <span className="current-badge muted-badge">重启失效</span>}</strong>{s.text && <small>{s.text}</small>}</span></li>)}</ol>
-    {wizard.state === 'failed' && <div className="wizard-actions"><button className="button button-subtle" onClick={onRetry}><RefreshCw size={14}/>重试</button><button className="button button-primary" onClick={onUseIpv6}>改用 IPv6 继续</button></div>}
-    {wizard.state === 'done' && wizard.ipv6 && <div className="wizard-ipv6"><p className="small-muted">{wizard.ipv6.alias ? `已在 ${wizard.ipv6.configPath} 写入别名，按主机名写的脚本可以直接用：` : '可以直接用链路本地地址：'}</p><code>{wizard.ipv6.ssh}</code><code>{wizard.ipv6.scp}</code><code>{wizard.ipv6.rsync}</code><p className="small-muted">scp 和 rsync 需要给地址加方括号。</p></div>}
-    {wizard.state === 'done' && temp && onUndo && <div className="wizard-actions"><button className="button button-subtle" onClick={onUndo}>撤销临时地址</button></div>}
-  </section>
-}
-// Client-side check of the DHCP subnet the user typed (the backend checks again before starting).
-function dhcpCidrProblem(cidr: string, taken: DhcpPlan['taken'], iface: string): string {
-  const m = cidr.trim().match(/^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/)
-  if (!m) return '网段格式应为 192.168.81.1/24'
-  const ip = ipv4ToInt(m[1]); if (ip === null) return 'IPv4 地址无效'
-  if (m[2] !== '24') return '直连 DHCP 只支持 /24 网段'
-  const [a, b] = m[1].split('.').map(Number)
-  if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168))) return '请使用私有网段（10.x、172.16–31.x、192.168.x）'
-  const host = ip & 255
-  if (host === 0 || host === 255 || (host >= 10 && host <= 200)) return '本机地址最后一位请用 1–9 或 201–254（10–200 留给分配给机器人）'
-  for (const t of taken) {
-    const [net, bits] = t.cidr.split('/'); const n = ipv4ToInt(net); const tb = Number(bits)
-    if (n === null || !(tb >= 0 && tb <= 32)) continue
-    const p = Math.min(24, tb); const mask = p === 0 ? 0 : (0xffffffff << (32 - p)) >>> 0
-    if (((ip & mask) >>> 0) === ((n & mask) >>> 0) && t.owner !== `本机 ${iface}`) return `和 ${t.owner} 的 ${t.cidr} 重叠`
-  }
-  return ''
-}
-function DhcpSubnetDialog({ dialog, setDialog, onConfirm, onCancel }: { dialog: DhcpDialogState; setDialog: (d: DhcpDialogState) => void; onConfirm: () => void; onCancel: () => void }) {
-  const problem = dialog.cidr ? dhcpCidrProblem(dialog.cidr, dialog.taken, dialog.interface) : ''
-  const net = dialog.cidr.split('/')[0]?.split('.').slice(0, 3).join('.')
-  return <div className="modal-backdrop"><form className="modal-card link-dialog" onSubmit={e => { e.preventDefault(); onConfirm() }}>
-    <div className="modal-title"><div><h2>确认直连 DHCP 网段</h2></div><button type="button" className="icon-button" onClick={onCancel} aria-label="关闭" disabled={dialog.running}><X size={18}/></button></div>
-    {dialog.note && <p className="small-muted">{dialog.note}</p>}
-    <p className="temp-dialog-text">将在本机 <strong>{dialog.interface}</strong> 上启动直连 DHCP，本机使用下面的地址，机器人会分到同网段的 .10–.200。只在这张网卡上生效，不提供网关和 DNS。</p>
-    <label>本机地址 / 网段<input value={dialog.cidr} onChange={e => setDialog({ ...dialog, cidr: e.target.value, error: '' })} disabled={dialog.running} placeholder="192.168.81.1/24" autoFocus spellCheck={false}/></label>
-    {!problem && net && /^\d+\.\d+\.\d+$/.test(net) && <p className="small-muted">机器人将拿到 {net}.10 – {net}.200 之间的地址。</p>}
-    {(dialog.error || problem) && <div className="inline-error"><AlertTriangle size={15}/><span>{dialog.error || problem}</span></div>}
-    {dialog.taken.length > 0 && <div className="dhcp-taken"><span className="small-muted">正在使用的网段（不能重叠）</span>{dialog.taken.map(t => <div className="info-row" key={t.cidr}><span>{t.cidr}</span><strong>{t.owner}</strong></div>)}</div>}
-    <p className="small-muted">如果这个网段会和机器人上的其他组件冲突，请改成别的网段。下次会默认用这次确认的网段。</p>
-    <div className="modal-actions"><button type="button" className="button button-subtle" onClick={onCancel} disabled={dialog.running}>{dialog.mode === 'wizard' ? '不用 DHCP' : '取消'}</button><button className="button button-primary" type="submit" disabled={dialog.running || !dialog.cidr || !!problem}>{dialog.running && <LoaderCircle className="spin-icon" size={15}/>}{dialog.running ? (dialog.mode === 'wizard' ? '等待机器人领取地址…' : '启动中…') : '启动 DHCP'}</button></div>
-  </form></div>
-}
-function TempAddressDialog({ dialog, setDialog, onConfirm, onCancel }: { dialog: TempDialog; setDialog: (d: TempDialog) => void; onConfirm: () => void; onCancel: () => void }) {
-  const add = dialog.mode === 'add'
-  return <div className="modal-backdrop"><form className="modal-card link-dialog" onSubmit={e => { e.preventDefault(); onConfirm() }}>
-    <div className="modal-title"><div><h2>{add ? '在机器人上临时加地址？' : '撤销临时地址？'}</h2></div><button type="button" className="icon-button" onClick={onCancel} aria-label="关闭" disabled={dialog.running}><X size={18}/></button></div>
-    <p className="temp-dialog-text">{add ? <>将在机器人 <strong>{dialog.hostname}</strong> 的 <strong>{dialog.device}</strong> 上临时添加 <strong>{dialog.cidr}</strong>，重启后失效，需要机器人 sudo 密码。</> : <>将从机器人 <strong>{dialog.hostname}</strong> 的 <strong>{dialog.device}</strong> 上删除 <strong>{dialog.cidr}</strong>，之后改用 IPv6 链路本地地址连接。需要机器人 sudo 密码。</>}</p>
-    {add && <p className="small-muted">不改机器人的 NetworkManager 配置。{dialog.proposal?.pcHasSubnet ? '' : '本机网口也会加一个同网段地址。'}</p>}
-    <label>机器人 sudo 密码<input type="password" value={dialog.password} onChange={e => setDialog({ ...dialog, password: e.target.value })} disabled={dialog.running} autoFocus required autoComplete="off"/></label>
-    {dialog.error && <div className="inline-error"><AlertTriangle size={15}/><span>{dialog.error}</span></div>}
-    <div className="modal-actions"><button type="button" className="button button-subtle" onClick={onCancel} disabled={dialog.running}>取消</button><button className={`button ${add ? 'button-primary' : 'button-danger'}`} type="submit" disabled={dialog.running || !dialog.password}>{dialog.running && <LoaderCircle className="spin-icon" size={15}/>}{add ? '添加' : '撤销'}</button></div>
-  </form></div>
-}
-function LinkConnectDialog({ dialog, setDialog, onConnect, onClose }: { dialog: LinkDialogState; setDialog: (d: LinkDialogState) => void; onConnect: (clearOldKey?: boolean) => void; onClose: () => void }) {
-  const { peer } = dialog
-  return <div className="modal-backdrop"><form className="modal-card link-dialog" onSubmit={e => { e.preventDefault(); onConnect() }}>
-    <div className="modal-title"><div><h2>连接 {peer.hostname ?? '这台设备'}？</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="关闭" disabled={dialog.running}><X size={18}/></button></div>
-    <div className="link-facts"><InfoRow label="网口" value={peer.interface}/><InfoRow label="MAC" value={peer.mac ?? '未知'}/><InfoRow label="IPv6 链路本地" value={peer.linkLocal}/>{peer.sshBanner && <InfoRow label="SSH" value={peer.sshBanner}/>}</div>
-    {!peer.isRobot && <div className="subtle-callout"><AlertTriangle size={15}/><span>{peer.hostname ? '主机名不是 hoson-robot- 开头。' : '没有查到主机名。'}请确认这就是要连接的机器人。</span></div>}
-    <label>登录用户<input required maxLength={64} value={dialog.username} onChange={e => setDialog({ ...dialog, username: e.target.value })} disabled={dialog.running} autoComplete="off"/></label>
-    {dialog.askPassword && <label>登录密码<input type="password" value={dialog.password} onChange={e => setDialog({ ...dialog, password: e.target.value })} disabled={dialog.running} placeholder="只在第一次需要，之后免密" autoFocus/></label>}
-    {dialog.step && <div className="inline-progress"><LoaderCircle className="spin-icon" size={16}/><span>{dialog.step}</span></div>}
-    {dialog.error && <div className="inline-error"><AlertTriangle size={15}/><span>{dialog.error}</span></div>}
-    <p className="small-muted">密码只用这一次，用来把 RoboLink 的公钥加到机器人上，不会保存。连上后会一步步为这个网口拿到一个本机能直达的 IPv4。</p>
-    <div className="modal-actions">{dialog.changed && <button type="button" className="button button-danger" onClick={() => onConnect(true)} disabled={dialog.running}>清除旧记录并连接</button>}<button type="button" className="button button-subtle" onClick={onClose} disabled={dialog.running}>取消</button><button className="button button-primary" type="submit" disabled={dialog.running || !dialog.username.trim() || dialog.changed}>{dialog.running ? <LoaderCircle className="spin-icon" size={15}/> : <Cable size={15}/>}连接</button></div>
-  </form></div>
 }
 function InfoRow({ label, value }: { label: string; value: string }) { return <div className="info-row"><span>{label}</span><strong>{value}</strong></div> }
 
@@ -1276,6 +833,7 @@ function BluetoothPage({ snapshot, onScan, onTogglePower, onAction, busy, scanni
         <div><div className="section-kicker">ROBOT RADIO · BLUEZ</div><h2>蓝牙适配器</h2></div>
         <span className={`connected-pill ${snapshot.powered ? '' : 'not-connected'}`}><span/>{snapshot.powered ? '已开启' : '已关闭'}</span>
         <div className="bt-page-actions">
+          <button className="button button-subtle" onClick={() => onAction({ address: '00:00:00:00:00:00', name: '', paired: false, connected: false, trusted: false }, 'diagnose')} disabled={busy}><Stethoscope size={14}/>诊断</button>
           <button className="button button-subtle" onClick={() => onTogglePower(!snapshot.powered)} disabled={busy}><Power size={14}/>{snapshot.powered ? '关闭蓝牙…' : '开启蓝牙…'}</button>
           <button className="button button-primary" onClick={onScan} disabled={scanning || (!snapshot.powered && !snapshot.needsSudo)} title={snapshot.powered || snapshot.needsSudo ? '' : '请先开启蓝牙'}>{scanning ? <LoaderCircle className="spin-icon" size={15}/> : <Search size={15}/>}{scanning ? '扫描中…' : '扫描设备'}</button>
         </div>
@@ -1283,8 +841,8 @@ function BluetoothPage({ snapshot, onScan, onTogglePower, onAction, busy, scanni
       <div className="subtle-callout"><Bluetooth size={15}/><span>适配器 {snapshot.adapter || '未识别'} · 配对和连接由机器人蓝牙控制栈处理。</span></div>
       {snapshot.note && <div className="subtle-callout"><AlertTriangle size={15}/><span>{snapshot.note}</span></div>}
     </section>
-    <section className="panel detail-panel"><div className="panel-heading"><div><div className="section-kicker">NEARBY & PAIRED</div><h2>设备列表</h2></div><span className="count-pill">{snapshot.devices.length}</span></div>{snapshot.devices.length ? snapshot.devices.map(d => <div className="bluetooth-row" key={d.address}><div className={`device-avatar ${d.paired ? 'bt-device' : 'controller'}`}><Bluetooth size={18}/></div><div className="device-row-copy"><strong>{d.name}</strong><small>{d.address} · {d.paired ? '已配对' : '未配对'}{d.trusted ? ' · 已信任' : ''}</small></div><span className={`state-label ${d.connected ? 'state-ok' : 'small-muted'}`}><i/>{d.connected ? '已连接' : d.paired ? '已配对' : '附近'}</span>{!d.paired ? <button className="button button-subtle" onClick={() => onAction(d,'pair')} disabled={busy}>配对…</button> : d.connected ? <button className="button button-subtle" onClick={() => onAction(d,'disconnect')} disabled={busy}>断开</button> : <button className="button button-subtle" onClick={() => onAction(d,'connect')} disabled={busy}>连接</button>}<button className="icon-button" title="移除配对" aria-label="移除配对" onClick={() => onAction(d,'remove')} disabled={!d.paired || busy}><Trash2 size={15}/></button></div>) : <EmptyState text={snapshot.powered ? '尚未发现设备。点击扫描；扫描只发生在机器人蓝牙适配器上。' : '适配器已关闭，请先开启蓝牙后扫描设备。'}/>}</section>
-    <div className="subtle-callout"><LockKeyhole size={16}/><span>配对操作需再次确认；蓝牙配对可能需要 PIN/确认，提示会出现在 SSH PTY 终端中。</span></div>
+    <section className="panel detail-panel"><div className="panel-heading"><div><div className="section-kicker">NEARBY & PAIRED</div><h2>设备列表</h2></div><span className="count-pill">{snapshot.devices.length}</span></div>{snapshot.devices.length ? snapshot.devices.map(d => <div className="bluetooth-row" key={d.address}><div className={`device-avatar ${d.paired ? 'bt-device' : 'controller'}`}><Bluetooth size={18}/></div><div className="device-row-copy"><strong>{d.name}</strong><small>{d.address} · {d.paired ? '已配对' : '未配对'}{d.trusted ? ' · 已信任' : d.paired ? ' · 未信任（不会自动回连）' : ''}{d.audio ? ' · 音频设备' : ''}</small></div><span className={`state-label ${d.connected ? 'state-ok' : 'small-muted'}`}><i/>{d.connected ? '已连接' : d.paired ? '已配对' : '附近'}</span>{!d.paired ? <><button className="button button-primary" onClick={() => onAction(d,'connect')} disabled={busy}>配对并连接</button><button className="icon-button" title="在终端里配对（需要 PIN 的设备）" aria-label="终端配对" onClick={() => onAction(d,'pair-terminal')} disabled={busy}><Terminal size={14}/></button></> : d.connected ? <button className="button button-subtle" onClick={() => onAction(d,'disconnect')} disabled={busy}>断开</button> : <button className="button button-subtle" onClick={() => onAction(d,'connect')} disabled={busy}>连接</button>}<button className="icon-button" title="移除配对" aria-label="移除配对" onClick={() => onAction(d,'remove')} disabled={!d.paired || busy}><Trash2 size={15}/></button></div>) : <EmptyState text={snapshot.powered ? '尚未发现设备。点击扫描；扫描只发生在机器人蓝牙适配器上。' : '适配器已关闭，请先开启蓝牙后扫描设备。'}/>}</section>
+    <div className="subtle-callout"><LockKeyhole size={16}/><span>「配对并连接」在同一个蓝牙会话里边扫描边等设备出现，然后配对、信任、连接，并确认 3 秒后仍保持连接。设备需处于配对模式；需要输入 PIN 的设备点终端图标在终端里配对。连接失败时可点「诊断」查看原因。</span></div>
   </div>
 }
 
