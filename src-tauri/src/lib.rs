@@ -1,10 +1,10 @@
 mod commands;
 mod desktop;
-mod link;
-mod link_ipv4;
 mod model;
 mod ssh;
 mod state;
+mod tools;
+mod wired;
 
 use state::AppState;
 use tauri::Manager;
@@ -35,36 +35,23 @@ pub fn run() {
             commands::forget_host_key,
             commands::ssh_connection_ready,
             commands::get_channel_status,
-            link::find_link_peers,
-            link::link_prepare,
-            link::link_login,
-            link::link_robot_ipv4,
-            link::link_finish,
-            link_ipv4::link_ipv4_probe,
-            link_ipv4::link_ipv4_dhcp,
-            link_ipv4::dhcp_subnet_plan,
-            link_ipv4::link_ipv4_propose,
-            link_ipv4::link_ipv4_temp_add,
-            link_ipv4::link_ipv4_temp_remove,
-            link_ipv4::link_use_ipv6,
             commands::drop_channel,
+            wired::wired_env,
+            wired::wired_setup,
+            wired::wired_up,
+            wired::wired_down,
+            wired::wired_remove_profile,
+            wired::wired_allow_firewall,
+            wired::wired_find,
+            wired::wired_prepare,
+            wired::link_login,
+            wired::robot_net_info,
+            wired::robot_set_ipv4,
+            wired::wired_ensure,
             commands::set_key_login,
-            commands::sync_targets_with_discovery,
             commands::relocate_target,
-            commands::auto_direct_address,
             commands::power_action,
             commands::collect_diagnostics,
-            commands::scan_direct_interface,
-            commands::scan_direct_interfaces,
-            commands::discover_direct_devices,
-            commands::get_dhcp_status,
-            commands::start_direct_dhcp,
-            commands::stop_direct_dhcp,
-            commands::list_owned_network_addresses,
-            commands::add_temporary_network_address,
-            commands::remove_owned_network_address,
-            commands::cleanup_session_network_addresses,
-            commands::cleanup_owned_network_addresses,
             commands::get_remote_overview,
             commands::list_services,
             commands::service_action,
@@ -77,6 +64,7 @@ pub fn run() {
             commands::scan_bluetooth,
             commands::set_bluetooth_power,
             commands::bluetooth_action,
+            commands::bluetooth_diagnose,
             commands::get_audio_snapshot,
             commands::set_audio_default,
             commands::set_audio_volume,
@@ -88,7 +76,24 @@ pub fn run() {
             desktop::check_remote_desktop,
             desktop::install_remote_desktop,
             desktop::start_remote_desktop,
-            desktop::stop_remote_desktop
+            desktop::stop_remote_desktop,
+            tools::stream_start,
+            tools::stream_stop,
+            tools::remote_list_dir,
+            tools::transfer_upload,
+            tools::transfer_download,
+            tools::run_saved_command,
+            tools::forward_start,
+            tools::forward_stop,
+            tools::forward_list,
+            tools::time_status,
+            tools::time_sync,
+            tools::resource_sample,
+            tools::peripherals_report,
+            tools::process_list,
+            tools::process_signal,
+            tools::ros2_overview,
+            tools::ros2_topic
         ])
         .run(tauri::generate_context!())
         .expect("启动 RoboLink 桌面程序失败");

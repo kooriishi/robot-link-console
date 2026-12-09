@@ -98,19 +98,6 @@ pub struct SeenDevice {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AutoAddress {
-    pub interface: String,
-    pub cidr: String,
-    pub peer: String,
-    /// The interface already had an address in the peer's subnet; nothing was added.
-    pub existing: bool,
-    /// The board's subnet is routed through another NIC; only a /32 route to the board was added.
-    pub host_route: bool,
-    pub owned: Vec<crate::state::OwnedNetworkAddress>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct DiagnosticsReport {
     pub path: String,
     pub bytes: usize,
@@ -137,99 +124,6 @@ pub struct HostInfo {
     pub interfaces: Vec<HostInterface>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscoveredHost {
-    pub address: String,
-    pub interface: String,
-    pub mac: String,
-    pub port: u16,
-    pub port_open: bool,
-    pub route_ready: bool,
-    pub source: String,
-    pub confidence: String,
-    pub arp_reachable: Option<bool>,
-    pub icmp_reachable: Option<bool>,
-    pub port_checked: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct DiscoveryOptions {
-    pub passive_arp: bool,
-    pub passive_dhcp: bool,
-    pub passive_ipv6: bool,
-    pub mdns: bool,
-    pub active_arp: bool,
-    pub icmp: bool,
-    pub tcp: bool,
-    pub ipv4_link_local: bool,
-    pub ipv6_link_local: bool,
-    pub arp_sweep: bool,
-    pub arp_sweep_deep: bool,
-}
-
-impl Default for DiscoveryOptions {
-    fn default() -> Self {
-        Self {
-            passive_arp: true,
-            passive_dhcp: true,
-            passive_ipv6: true,
-            mdns: true,
-            active_arp: true,
-            icmp: false,
-            tcp: true,
-            ipv4_link_local: true,
-            ipv6_link_local: true,
-            arp_sweep: true,
-            arp_sweep_deep: true,
-        }
-    }
-}
-
-impl DiscoveryOptions {
-    pub fn validate(&self) -> Result<(), String> {
-        if ![
-            self.passive_arp,
-            self.passive_dhcp,
-            self.passive_ipv6,
-            self.mdns,
-            self.active_arp,
-            self.icmp,
-            self.tcp,
-            self.ipv4_link_local,
-            self.ipv6_link_local,
-            self.arp_sweep,
-            self.arp_sweep_deep,
-        ]
-        .into_iter()
-        .any(|enabled| enabled)
-        {
-            return Err("至少启用一种设备发现或验证方式".into());
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiscoveryReport {
-    pub hosts: Vec<DiscoveredHost>,
-    pub skipped_interfaces: Vec<String>,
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DhcpStatus {
-    pub interface: String,
-    pub cidr: String,
-    pub running: bool,
-    pub owned: bool,
-    pub message: String,
-    pub id: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostKeyStatus {
@@ -253,6 +147,9 @@ pub struct RemoteOverview {
     pub memory_total_kb: Option<u64>,
     pub memory_available_kb: Option<u64>,
     pub temperature_c: Option<f64>,
+    /// Whole-CPU usage over a 0.5 s window, 0–100.
+    pub cpu_percent: Option<f64>,
+    pub cpu_cores: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -303,6 +200,8 @@ pub struct BluetoothDevice {
     pub paired: bool,
     pub connected: bool,
     pub trusted: bool,
+    /// Headset/speaker: needs the robot user's PulseAudio/PipeWire to take the audio profile.
+    pub audio: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -499,27 +398,6 @@ mod tests {
         assert!(validate_host("2001:db8::1%enx0").is_err());
         assert!(validate_host("fe80::1%enx0;id").is_err());
         assert!(validate_host("fe80::1%-oProxyCommand").is_err());
-    }
-
-    #[test]
-    fn discovery_options_reject_empty_strategy_and_deserialize_defaults() {
-        let options = DiscoveryOptions {
-            passive_arp: false,
-            passive_dhcp: false,
-            passive_ipv6: false,
-            mdns: false,
-            active_arp: false,
-            icmp: false,
-            tcp: false,
-            ipv4_link_local: false,
-            ipv6_link_local: false,
-            arp_sweep: false,
-            arp_sweep_deep: false,
-        };
-        assert!(options.validate().is_err());
-        assert!(DiscoveryOptions::default().validate().is_ok());
-        let partial: DiscoveryOptions = serde_json::from_str("{\"icmp\":true}").unwrap();
-        assert!(partial.icmp && partial.tcp && partial.passive_arp && partial.arp_sweep);
     }
 
     #[test]
