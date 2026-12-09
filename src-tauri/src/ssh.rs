@@ -901,6 +901,10 @@ pub fn start_terminal(
         })
         .map_err(|e| format!("无法建立终端：{e}"))?;
     let mut command = CommandBuilder::new("ssh");
+    // ssh forwards TERM to the robot. A desktop launch has no TERM (or "dumb"), so the robot's
+    // .bashrc would print a colourless prompt and ls/grep would not colour their output.
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
     command.args(ssh_args(state, target, true, false));
     command.arg(ssh_destination(target));
     if let Some(remote) = initial_command {

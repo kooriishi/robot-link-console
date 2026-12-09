@@ -82,8 +82,14 @@ const errorHeading = (message: string) => {
   return '操作未完成'
 }
 const formatMemory = (kb?: number) => kb ? `${(kb / 1024 / 1024).toFixed(1)} GB` : '—'
-// Apple-style terminal palette: near-black #1d1d1f in both app themes so ANSI colours stay readable; Sky Link Blue cursor.
-const terminalTheme = (_theme: 'dark' | 'light') => ({ background: '#1d1d1f', foreground: '#f5f5f7', cursor: '#2997ff', cursorAccent: '#1d1d1f', selectionBackground: '#2997ff55' })
+// Terminal palette shared by every console-like view (see --term-* in v09.css): dark slate
+// background, bright foreground and saturated ANSI colours so prompts, ls and logs stay legible.
+const TERMINAL_PALETTE = {
+  background: '#1e1f26', foreground: '#e8e8e8', cursor: '#f2f2f2', cursorAccent: '#1e1f26', selectionBackground: 'rgba(110, 168, 255, 0.35)',
+  black: '#2e3038', red: '#ff6b6b', green: '#8ae234', yellow: '#f5c84c', blue: '#6ea8ff', magenta: '#ef6fb0', cyan: '#4fd6d6', white: '#d9d9d9',
+  brightBlack: '#7d8290', brightRed: '#ff8a8a', brightGreen: '#a8f060', brightYellow: '#ffdf80', brightBlue: '#92beff', brightMagenta: '#ff92c8', brightCyan: '#7debeb', brightWhite: '#ffffff',
+}
+const terminalTheme = (_theme: 'dark' | 'light') => TERMINAL_PALETTE
 const terminalWriterRef: { current: { sessionId: string; write: (data: string) => void; confirmDangerous: () => Promise<void>; cancelDangerous: () => Promise<void>; confirmPaste: () => Promise<void>; cancelPaste: () => Promise<void> } | null } = { current: null }
 const activeTerminalRef = { current: '' }
 const openingTerminalRef = { current: false }
@@ -736,7 +742,7 @@ export default function RealApp() {
         <div className="page-view" hidden={page !== 'desktop'}>{visitedPages.has('desktop') && <DesktopPage target={selected} sshReady={sshReady} active={page === 'desktop'} runPrivileged={runPrivileged} sudoPassword={() => sudoPasswordRef.current} onLog={log} onGoTerminal={() => navPage('terminal')}/>}</div>
         <div className="page-view" hidden={page !== 'terminal'}>{visitedPages.has('terminal') && <TerminalPage key={sessionId} sessionId={sessionId} exited={terminalExited} sshReady={sshReady} target={selected} theme={theme} onConnect={() => { void connectTarget() }} onDisconnect={disconnectTerminal} onRisk={setDangerLine} onPaste={setPastePreview} onError={setError}/>}</div>
         <div className="page-view" hidden={page !== 'logs'}>{visitedPages.has('logs') && <LogsPage logs={logs} onDiagnose={() => { void collectDiagnostics() }} canDiagnose={!!selected && sshReady && !busy} onClear={() => setConfirm({ title: '清空本地诊断记录？', description: '只删除 RoboLink 本机界面中的操作记录，不会影响机器人。', run: async () => { setLogs([]); setConfirm(null) } })}/>}</div>
-        <footer className="footer-note"><ShieldCheck size={14}/>网线经 NetworkManager 共享网口 · SSH 使用独立 known_hosts · RoboLink v0.9.1 <span>·</span><span>{hostInfo?.os ?? 'Linux'}</span></footer>
+        <footer className="footer-note"><ShieldCheck size={14}/>网线经 NetworkManager 共享网口 · SSH 使用独立 known_hosts · RoboLink v0.9.2 <span>·</span><span>{hostInfo?.os ?? 'Linux'}</span></footer>
       </div>
     </main>
     {targetDialog && <TargetDialog value={targetDraft} setValue={setTargetDraft} onClose={() => setTargetDialog(false)} onSubmit={saveTarget} busy={busy}/>}
@@ -908,7 +914,7 @@ function TerminalPage({ sessionId, exited, sshReady, target, theme, onConnect, o
       const [{Terminal:TerminalClass},{FitAddon:FitAddonClass}]=await Promise.all([import('@xterm/xterm'),import('@xterm/addon-fit')])
       if(cancelled || !container.current) return
       const currentTheme=terminalTheme(themeRef.current)
-      const x=new TerminalClass({cursorBlink:true,convertEol:true,scrollback:4000,fontSize:13,fontFamily:'"Ubuntu Mono", "Liberation Mono", "DejaVu Sans Mono", monospace',letterSpacing:-0.15,lineHeight:1.05,allowProposedApi:false,theme:currentTheme})
+      const x=new TerminalClass({cursorBlink:true,convertEol:true,scrollback:4000,fontSize:14,fontFamily:'"DejaVu Sans Mono", "Ubuntu Mono", "Liberation Mono", "Noto Sans Mono CJK SC", monospace',letterSpacing:0,lineHeight:1.2,allowProposedApi:false,theme:currentTheme})
       const fit=new FitAddonClass(); x.loadAddon(fit); x.open(container.current); fit.fit(); term.current=x; fitAddon.current=fit
       void invoke('resize_terminal',{sessionId,cols:x.cols,rows:x.rows}).catch(()=>{})
       const send=async(data:string):Promise<void>=>{try{await invoke('send_terminal_input',{sessionId,data})}catch(e){onError(displayError(e))}}

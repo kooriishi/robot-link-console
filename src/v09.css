@@ -233,3 +233,21 @@ html[data-theme] .ros-detail-head code { font-size: 11.5px; color: var(--a-muted
 html[data-theme] .ros-detail pre { max-height: 300px; overflow: auto; margin: 4px 0 0; padding: 9px 11px; border-radius: 8px; background: #1d1d1f; color: #e8e8ed; font-family: var(--a-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
 @media (max-width: 900px) { html[data-theme] .ros-grid { grid-template-columns: 1fr; } }
 html[data-theme] .command-result-head .text-button.inline { font-size: 12px; padding-left: 10px; }
+
+/* Console-like views share the terminal palette (TERMINAL_PALETTE in RealApp.tsx). */
+html[data-theme] {
+  --term-bg: #1e1f26; --term-fg: #e8e8e8; --term-muted: #9aa0ad; --term-border: rgba(255, 255, 255, .06);
+  --term-font: 'DejaVu Sans Mono', 'Ubuntu Mono', 'Liberation Mono', 'Noto Sans Mono CJK SC', ui-monospace, monospace;
+}
+html[data-theme] body .xterm-shell { background: var(--term-bg); padding: 10px 12px; }
+html[data-theme] body .log-body,
+html[data-theme] body .command-output pre, html[data-theme] body .report-card pre, html[data-theme] body .ros-detail pre,
+html[data-theme] body .diagnostics-preview, html[data-theme] body .device-log {
+  background: var(--term-bg); color: var(--term-fg); border: 1px solid var(--term-border);
+  font-family: var(--term-font); font-size: 13px; line-height: 1.6;
+}
+html[data-theme] body .log-empty { color: var(--term-muted); }
+html[data-theme] body .log-body .log-line.error, html[data-theme] body .device-log .log-line.error { background: rgba(255, 107, 107, .14); border-left-color: #ff6b6b; color: #ff9c9c; }
+html[data-theme] body .log-body .log-line.warn, html[data-theme] body .device-log .log-line.warn { background: rgba(245, 200, 76, .12); border-left-color: #f5c84c; color: #ffdf80; }
+html[data-theme] body .log-body mark, html[data-theme] body .device-log mark { color: #1e1f26; font-weight: 600; }
+html[data-theme] body .log-body ::selection, html[data-theme] body .command-output pre::selection { background: rgba(110, 168, 255, .35); }
