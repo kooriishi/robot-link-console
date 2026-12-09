@@ -145,3 +145,91 @@ html[data-theme] .ros-actions { display: flex; flex: none; }
 html[data-theme] .inline-search { min-height: 24px !important; padding: 2px 8px !important; margin-left: 8px; font-size: 11px !important; }
 html[data-theme] .time-grid { margin-bottom: 10px; }
 @media (max-width: 900px) { html[data-theme] .monitor-tables, html[data-theme] .ros-grid { grid-template-columns: 1fr; } html[data-theme] .process-row { grid-template-columns: 56px 70px 50px 70px 1fr 90px; } html[data-theme] .process-row > span:nth-child(5) { display: none; } }
+
+/* v0.9.1 */
+html[data-theme] .current-badge.ok-badge { background: rgba(var(--a-green-rgb), .14); color: var(--a-green-text); }
+html[data-theme] .connected-note { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; border-radius: var(--a-radius-md); background: rgba(var(--a-green-rgb), .1); color: var(--a-ink-2); font-size: 12.5px; line-height: 1.5; }
+html[data-theme] .connected-note > svg { flex: none; margin-top: 2px; color: var(--a-green-text); }
+html[data-theme] .connected-note b { color: var(--a-ink); font-weight: 600; }
+html[data-theme] .inline-hint { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 12px; border-radius: var(--a-radius-md); background: var(--a-orange-soft); color: var(--a-ink-2); font-size: 12px; }
+html[data-theme] .inline-hint > svg { flex: none; color: var(--a-orange-text); }
+html[data-theme] .inline-hint > span { flex: 1; }
+
+/* Peripherals and ROS 2 cards */
+html[data-theme] .device-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px; }
+html[data-theme] .device-summary > span { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: var(--a-pill); background: var(--a-fill); color: var(--a-ink-2); font-size: 12px; }
+html[data-theme] .device-summary > span svg { color: var(--a-muted); }
+html[data-theme] .device-summary > span b { font-weight: 600; color: var(--a-ink); }
+html[data-theme] .device-summary > span.none { opacity: .55; }
+html[data-theme] .device-summary em { margin-left: auto; font-style: normal; font-size: 12px; }
+html[data-theme] .device-summary em.ok { color: var(--a-green-text); }
+html[data-theme] .device-summary em.warn { color: var(--a-orange-text); }
+html[data-theme] .device-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+html[data-theme] .device-card { display: flex; flex-direction: column; min-width: 0; padding: 12px 14px; border: 1px solid var(--a-hairline); border-radius: var(--a-radius-md); background: var(--a-surface-2); }
+html[data-theme] .device-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+html[data-theme] .device-card-head strong { font-size: 13.5px; font-weight: 600; color: var(--a-ink); white-space: nowrap; }
+html[data-theme] .device-card-icon { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--a-accent-soft); color: var(--a-accent); }
+html[data-theme] .device-count { min-width: 20px; padding: 1px 7px; border-radius: var(--a-pill); background: var(--a-fill-2); color: var(--a-muted); font-size: 11px; text-align: center; }
+html[data-theme] .device-sub { color: var(--a-muted); font-size: 11.5px; }
+html[data-theme] .device-rows, html[data-theme] .ros-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+html[data-theme] .device-rows li { display: flex; align-items: flex-start; gap: 9px; padding: 7px 2px; border-top: 1px solid var(--a-divider); }
+html[data-theme] .device-rows li:first-child { border-top: 0; }
+html[data-theme] .device-dot { width: 7px; height: 7px; flex: none; margin-top: 6px; border-radius: 50%; background: var(--a-muted-2); }
+html[data-theme] .tone-ok .device-dot { background: var(--a-green); }
+html[data-theme] .tone-warn .device-dot { background: var(--a-orange); }
+html[data-theme] .tone-err .device-dot { background: var(--a-red, #ff3b30); }
+html[data-theme] .tone-none .device-dot { background: var(--a-accent-fill); opacity: .55; }
+html[data-theme] .device-copy { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+html[data-theme] .device-copy b { font-size: 13px; font-weight: 500; color: var(--a-ink); overflow-wrap: anywhere; }
+html[data-theme] .device-copy b.mono { font-family: var(--a-mono); font-size: 12.5px; }
+html[data-theme] .device-copy small { color: var(--a-muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+html[data-theme] .tone-warn .device-copy small { color: var(--a-orange-text); }
+html[data-theme] .tone-err .device-copy small { color: var(--a-red-text); }
+html[data-theme] .device-bar { display: block; height: 4px; margin-top: 4px; border-radius: 3px; background: var(--a-fill-2); overflow: hidden; }
+html[data-theme] .device-bar span { display: block; height: 100%; border-radius: 3px; background: var(--a-green); }
+html[data-theme] .tone-warn .device-bar span { background: var(--a-orange); }
+html[data-theme] .tone-err .device-bar span { background: var(--a-red, #ff3b30); }
+html[data-theme] .device-value { flex: none; font-size: 12px; font-weight: 600; color: var(--a-ink-2); font-variant-numeric: tabular-nums; }
+html[data-theme] .device-empty { margin: 2px 0; padding: 8px 2px; color: var(--a-muted-2); font-size: 12px; }
+html[data-theme] .device-note { margin: 6px 0 0; color: var(--a-muted); font-size: 11.5px; }
+html[data-theme] .device-kernel { margin-top: 12px; }
+html[data-theme] .device-log { max-height: 280px; overflow: auto; padding: 6px 0; border-radius: var(--a-radius-sm); background: var(--a-fill); font-family: var(--a-mono); font-size: 11.5px; line-height: 1.55; color: var(--a-ink-2); }
+html[data-theme] .device-log .log-line { padding: 0 10px; white-space: pre-wrap; word-break: break-all; border-left: 3px solid transparent; }
+html[data-theme] .device-log .log-line.error { background: rgba(255, 59, 48, .08); border-left-color: #ff3b30; color: var(--a-red-text); }
+html[data-theme] .device-log .log-line.warn { background: var(--a-orange-soft); border-left-color: var(--a-orange); color: var(--a-orange-text); }
+html[data-theme] .command-result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+html[data-theme] .ros-config { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-bottom: 12px; }
+html[data-theme] .ros-config label { display: flex; flex-direction: column; gap: 4px; color: var(--a-muted); font-size: 11px; }
+html[data-theme] .ros-config label input { width: 120px; min-height: 32px; padding: 6px 10px; border: 1px solid var(--a-input-border); border-radius: var(--a-radius-sm); background: var(--a-input); color: var(--a-ink); font: inherit; font-size: 13px; }
+html[data-theme] .ros-config label.grow { flex: 1; min-width: 240px; }
+html[data-theme] .ros-config label.grow input { width: 100%; font-family: var(--a-mono); }
+html[data-theme] .ros-stats { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; margin-bottom: 12px; }
+html[data-theme] .ros-stats > span { display: flex; flex-direction: column; gap: 2px; min-width: 110px; padding: 9px 14px; border-radius: var(--a-radius-md); background: var(--a-fill); }
+html[data-theme] .ros-stats small { color: var(--a-muted); font-size: 11px; }
+html[data-theme] .ros-stats b { font-size: 18px; font-weight: 600; color: var(--a-ink); }
+html[data-theme] .ros-stats em { align-self: center; font-style: normal; color: var(--a-muted); font-size: 12px; }
+html[data-theme] .ros-grid { grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr); gap: 12px; align-items: start; }
+html[data-theme] .ros-card { padding-bottom: 6px; }
+html[data-theme] .ros-card .inline-search { width: 170px; margin-left: auto; }
+html[data-theme] .ros-rows { max-height: 520px; overflow: auto; margin: 0 -6px; padding: 0 6px; }
+html[data-theme] .ros-rows li { border-top: 1px solid var(--a-divider); }
+html[data-theme] .ros-rows li:first-child { border-top: 0; }
+html[data-theme] .ros-rows:not(.topics) li { display: flex; align-items: center; gap: 9px; padding: 7px 2px; }
+html[data-theme] .ros-rows:not(.topics) .device-dot { margin-top: 0; background: var(--a-green); }
+html[data-theme] .ros-rows code { font-family: var(--a-mono); font-size: 12.5px; color: var(--a-ink); overflow-wrap: anywhere; }
+html[data-theme] .ros-topic-row { display: flex; align-items: center; gap: 10px; padding: 7px 2px; }
+html[data-theme] .ros-topic-copy { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+html[data-theme] .ros-topic-copy small { color: var(--a-muted); font-size: 11px; font-family: var(--a-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-theme] .ros-seg { display: inline-flex; flex: none; padding: 2px; border-radius: var(--a-radius-sm); background: var(--a-fill); opacity: .55; transition: opacity .15s; }
+html[data-theme] .ros-rows li:hover .ros-seg, html[data-theme] .ros-rows li.open .ros-seg { opacity: 1; }
+html[data-theme] .ros-seg button { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border: 0; border-radius: 6px; background: none; color: var(--a-ink-2); font-size: 11.5px; cursor: pointer; }
+html[data-theme] .ros-seg button:hover { color: var(--a-accent); }
+html[data-theme] .ros-seg button.on { background: var(--a-surface); color: var(--a-accent); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+html[data-theme] .ros-rows li.open { background: var(--a-accent-soft); border-radius: var(--a-radius-sm); }
+html[data-theme] .ros-rows li.open .ros-topic-row { padding-left: 8px; padding-right: 8px; }
+html[data-theme] .ros-detail { margin: 0 8px 8px; }
+html[data-theme] .ros-detail-head { display: flex; align-items: center; justify-content: space-between; color: var(--a-muted); }
+html[data-theme] .ros-detail-head code { font-size: 11.5px; color: var(--a-muted); }
+html[data-theme] .ros-detail pre { max-height: 300px; overflow: auto; margin: 4px 0 0; padding: 9px 11px; border-radius: 8px; background: #1d1d1f; color: #e8e8ed; font-family: var(--a-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+@media (max-width: 900px) { html[data-theme] .ros-grid { grid-template-columns: 1fr; } }
+html[data-theme] .command-result-head .text-button.inline { font-size: 12px; padding-left: 10px; }

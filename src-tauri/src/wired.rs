@@ -114,6 +114,8 @@ pub struct RobotNet {
     pub nm: bool,
     pub device: Option<String>,
     pub connection: Option<String>,
+    /// NetworkManager UUID of `connection`; used for nmcli calls (names may be non-ASCII).
+    pub uuid: Option<String>,
     pub method: Option<String>,
     pub cidrs: Vec<String>,
     pub gateway: Option<String>,
@@ -796,10 +798,16 @@ echo "DEV=$dev"
 ip -o -4 addr show 2>/dev/null | awk -v d="$dev" '$2!=d && $2!="lo" {{print "OTHER="$2" "$4}}'
 if command -v nmcli >/dev/null 2>&1; then
   echo NM=1
-  nmcli -t -f NAME,DEVICE,TYPE connection show --active 2>/dev/null | sed 's/^/ACTIVE=/'
-  c=$(nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$dev" '$NF==d {{sub(":" d "$", ""); print; exit}}')
-  echo "CONN=$c"
-  [ -n "$c" ] && nmcli -g ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns connection show "$c" 2>/dev/null | awk 'NR==1{{print "METHOD="$0}} NR==2{{print "CADDR="$0}} NR==3{{print "GW="$0}} NR==4{{print "DNS="$0}}'
+  # Connection names are often Chinese ("有线连接 1"): under LC_ALL=C nmcli prints them as "????",
+  # so names are read in a UTF-8 locale and every later nmcli call uses the UUID.
+  U8=C.UTF-8; locale -a 2>/dev/null | grep -qix 'c.utf-\{{0,1\}}8' || U8=en_US.UTF-8
+  LC_ALL=$U8 nmcli -t -f NAME,DEVICE,TYPE connection show --active 2>/dev/null | sed 's/^/ACTIVE=/'
+  u=$(nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v d="$dev" '$2==d {{print $1; exit}}')
+  echo "UUID=$u"
+  if [ -n "$u" ]; then
+    echo "CONN=$(LC_ALL=$U8 nmcli -g connection.id connection show "$u" 2>/dev/null)"
+    nmcli -g ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns connection show "$u" 2>/dev/null | awk 'NR==1{{print "METHOD="$0}} NR==2{{print "CADDR="$0}} NR==3{{print "GW="$0}} NR==4{{print "DNS="$0}}'
+  fi
 fi
 exit 0"#
     )
@@ -811,6 +819,7 @@ pub fn parse_robot_net(text: &str) -> RobotNet {
         nm: false,
         device: None,
         connection: None,
+        uuid: None,
         method: None,
         cidrs: Vec::new(),
         gateway: None,
@@ -838,6 +847,7 @@ pub fn parse_robot_net(text: &str) -> RobotNet {
             "NM" => net.nm = true,
             "ACTIVE" => net.active.push(value.trim().replace("\\:", ":")),
             "CONN" => net.connection = some(&value.replace("\\:", ":")),
+            "UUID" => net.uuid = some(value).filter(|u| is_uuid(u)),
             "METHOD" => net.method = some(value),
             "GW" => net.gateway = some(value).filter(|g| g != "--"),
             "DNS" => net.dns = some(value).filter(|g| g != "--"),
@@ -867,6 +877,14 @@ pub fn robot_net_info(state: State<'_, AppState>, target_id: String) -> Result<R
         }
     }
     Ok(net)
+}
+
+fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
 fn valid_connection_name(name: &str) -> Result<(), String> {
@@ -1094,6 +1112,16 @@ mod tests {
     }
 
     #[test]
+    fn robot_net_script_runs() {
+        let script = robot_net_script("127.0.0.1");
+        let out = std::process::Command::new("sh").arg("-c").arg(&script).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("HOST="), "{text}");
+        assert!(String::from_utf8_lossy(&out.stderr).is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
     fn robot_net_parses() {
         let net = parse_robot_net(
             "HOST=hoson-robot-1\nDEV=eth0\nADDR=192.168.77.23/24\nOTHER=wlan0 192.168.1.9/24\nNM=1\nACTIVE=dhcp-81:eth0:802-3-ethernet\nCONN=dhcp-81\nMETHOD=auto\nCADDR=\nGW=\nDNS=\n",
@@ -1103,5 +1131,12 @@ mod tests {
         assert_eq!(net.others.len(), 1);
         assert_eq!(net.method.as_deref(), Some("auto"));
         assert!(net.gateway.is_none());
+        assert!(net.uuid.is_none());
+        let net = parse_robot_net(
+            "HOST=r\nDEV=enp4s0\nNM=1\nUUID=5f0c2a1e-9b7d-4c1a-8e2f-0123456789ab\nCONN=有线连接 7\nMETHOD=auto\n",
+        );
+        assert_eq!(net.uuid.as_deref(), Some("5f0c2a1e-9b7d-4c1a-8e2f-0123456789ab"));
+        assert_eq!(net.connection.as_deref(), Some("有线连接 7"));
+        assert!(parse_robot_net("UUID=not-a-uuid\n").uuid.is_none());
     }
 }

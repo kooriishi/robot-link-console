@@ -10,7 +10,7 @@ type Candidate = { ip: string; mac?: string | null; hostname?: string | null; ro
 type WiredFind = { cidr?: string | null; candidates: Candidate[]; swept?: string | null }
 type LinkPrepared = { target: BasicTarget; fingerprint?: string | null; changed: boolean }
 type LinkLogin = { via: 'session' | 'key' | 'password'; keyInstalled: boolean }
-type RobotNet = { hostname: string; nm: boolean; device?: string | null; connection?: string | null; method?: string | null; cidrs: string[]; gateway?: string | null; dns?: string | null; others: { device: string; cidr: string }[]; active: string[] }
+type RobotNet = { hostname: string; nm: boolean; device?: string | null; connection?: string | null; uuid?: string | null; method?: string | null; cidrs: string[]; gateway?: string | null; dns?: string | null; others: { device: string; cidr: string }[]; active: string[] }
 
 const DEFAULT_CIDR = '192.168.77.1/24'
 const DEFAULT_PREFIXES = '48:b0:2d'
@@ -138,6 +138,7 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
         if (stopRef.current) break
         setFind(result)
         const robots = result.candidates.filter(c => c.robotLike && c.sshOpen)
+        if (robots.length === 1 && connectedId && robots[0].knownTargetId === connectedId) { onLog(`在 ${iface} 上找到机器人 ${robots[0].ip}，它已经连接上了`, 'ok'); break }
         if (robots.length === 1) { choose(robots[0]); onLog(`在 ${iface} 上找到机器人 ${robots[0].ip}（MAC ${robots[0].mac}）`, 'ok'); break }
         if (robots.length > 1) { onLog(`在 ${iface} 上找到 ${robots.length} 台疑似机器人，请选择`, 'ok'); break }
         await new Promise(r => window.setTimeout(r, 2000))
@@ -169,7 +170,10 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
       setStaticForm({ cidr: net.cidrs[0] ?? '', viaPc: true })
     } catch (e) { setError(displayError(e)) }
   }
+  const connectedId = selected && sshReady ? selected.id : ''
   const robotId = loggedIn || (selected && sshReady && selected.interface ? selected.id : '')
+  // The robot already has a working SSH channel over this cable: no need to search again.
+  const alreadyConnected = !!(selected && sshReady && (selected.id === robotId || (find?.candidates.some(c => c.knownTargetId === selected.id) ?? false)))
   useEffect(() => { setRobotNet(null) }, [robotId])
 
   const pcIp = shareParsed ? intToIp(shareParsed[0]) : ''
@@ -182,7 +186,7 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
     const args = mode === 'manual'
       ? { cidr: staticForm.cidr.trim(), gateway: staticForm.viaPc ? pcIp : null, dns: staticForm.viaPc ? pcIp : null }
       : { cidr: null, gateway: null, dns: null }
-    const updated = await runPrivileged(`修改机器人 ${conn} 的 IPv4 设置`, sudoPassword => invoke<BasicTarget>('robot_set_ipv4', { targetId: robotId, connection: conn, mode, ...args, sudoPassword }))
+    const updated = await runPrivileged(`修改机器人 ${conn} 的 IPv4 设置`, sudoPassword => invoke<BasicTarget>('robot_set_ipv4', { targetId: robotId, connection: robotNet.uuid || conn, mode, ...args, sudoPassword }))
     onLog(mode === 'manual' ? `已把机器人连接「${conn}」改成固定地址 ${staticForm.cidr.trim()}，几秒后自动重连` : `已把机器人连接「${conn}」改回自动获取（DHCP），稍后按 MAC 重新寻找`, 'ok')
     setRobotNet(null)
     onReconnectLater(updated.id)
@@ -223,10 +227,11 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
         {s2 && <small>网线：{port?.carrier ? <b className="ok-text">已连通（carrier=1）</b> : <b className="warn-text">未检测到（carrier=0），检查网线两端和机器人电源</b>}{port?.connection && !port.sharedActive ? ` · 当前配置「${port.connection}」会被暂时替换` : ''}</small>}
         {s2 && <span className="share-row">{port?.sharedActive ? <><span className="state-label state-ok"><i/>共享已启用 · {port.ipv4.join(' ')}</span><button className="button button-subtle" onClick={() => void disableShare()} disabled={!!busy}><Power size={14}/>停用</button></> : <button className="button button-primary" onClick={() => void enableShare()} disabled={!!busy || !port?.carrier}>{busy === 'up' ? <LoaderCircle className="spin-icon" size={14}/> : <Power size={14}/>}启用共享</button>}</span>}
       </span></li>
-      <li className={`wizard-step ${stepState(!!find?.candidates.length && !searching, s3 && !s5)}`}><span className="wizard-icon">{searching ? <LoaderCircle className="spin-icon" size={14}/> : <span className="wizard-num">4</span>}</span><span className="wizard-copy"><strong>让机器人领取地址并找到它</strong>
-        {s3 && <small>先<b>拔插一次机器人那头的网线，或重启机器人</b>，再点「开始寻找」。会持续查 DHCP 租约和邻居表（MAC 前缀 {prefixList.join('、') || '未设置'}），15 秒后还没找到会扫一遍整个网段{env?.nmap ? '（nmap -sn）' : '（内置扫描，未装 nmap 也可以）'}。</small>}
-        {s3 && <span className="share-row"><button className={`button ${searching ? 'button-subtle' : 'button-primary'}`} onClick={() => void startSearch()} disabled={!!busy}>{searching ? <><X size={14}/>停止（{elapsed} 秒）</> : <><Search size={14}/>开始寻找</>}</button>{find?.swept && <small>已扫描：{find.swept}</small>}</span>}
-        {find && <span className="candidate-list">{find.candidates.length ? find.candidates.map(c => <span key={c.ip} className={`candidate ${c.robotLike ? 'robot' : ''} ${pick?.ip === c.ip ? 'picked' : ''}`}><span className="link-peer-icon">{c.robotLike ? <Cpu size={16}/> : <Network size={16}/>}</span><span className="candidate-copy"><b>{c.ip}{c.robotLike && <span className="current-badge">疑似机器人</span>}{c.knownTargetId && <span className="current-badge muted-badge">已保存</span>}</b><small>{c.hostname ?? '未知主机名'} · MAC {c.mac ?? '未知'} · {c.source} · {c.sshOpen ? 'SSH 可用' : 'SSH 未开放'}</small></span><button className={`button ${c.robotLike ? 'button-primary' : 'button-subtle'}`} onClick={() => choose(c)} disabled={!c.sshOpen || !!busy}>连接…</button></span>) : <small>{searching ? '还没有发现设备，等机器人领取地址…' : '没有发现设备。确认已拔插机器人网线或重启了机器人；也可能是 ufw 挡住了 DHCP。'}</small>}</span>}
+      <li className={`wizard-step ${stepState((!!find?.candidates.length || alreadyConnected) && !searching, s3 && !s5)}`}><span className="wizard-icon">{searching ? <LoaderCircle className="spin-icon" size={14}/> : alreadyConnected ? <Check size={14}/> : <span className="wizard-num">4</span>}</span><span className="wizard-copy"><strong>让机器人领取地址并找到它</strong>
+        {alreadyConnected && !searching && selected && <span className="connected-note"><Check size={14}/><span>已经连接上机器人 <b>{selected.name}</b>（{selected.username}@{selected.host}），不用再寻找。换了机器人或拔插过网线，再点「重新寻找」。</span></span>}
+        {s3 && !alreadyConnected && <small>先<b>拔插一次机器人那头的网线，或重启机器人</b>，再点「开始寻找」。会持续查 DHCP 租约和邻居表（MAC 前缀 {prefixList.join('、') || '未设置'}），15 秒后还没找到会扫一遍整个网段{env?.nmap ? '（nmap -sn）' : '（内置扫描，未装 nmap 也可以）'}。</small>}
+        {s3 && <span className="share-row"><button className={`button ${searching || alreadyConnected ? 'button-subtle' : 'button-primary'}`} onClick={() => void startSearch()} disabled={!!busy}>{searching ? <><X size={14}/>停止（{elapsed} 秒）</> : <><Search size={14}/>{alreadyConnected ? '重新寻找' : '开始寻找'}</>}</button>{find?.swept && <small>已扫描：{find.swept}</small>}</span>}
+        {find && <span className="candidate-list">{find.candidates.length ? find.candidates.map(c => <span key={c.ip} className={`candidate ${c.robotLike ? 'robot' : ''} ${pick?.ip === c.ip ? 'picked' : ''}`}><span className="link-peer-icon">{c.robotLike ? <Cpu size={16}/> : <Network size={16}/>}</span><span className="candidate-copy"><b>{c.ip}{c.robotLike && <span className="current-badge">疑似机器人</span>}{c.knownTargetId && c.knownTargetId === connectedId ? <span className="current-badge ok-badge">已连接</span> : c.knownTargetId && <span className="current-badge muted-badge">已保存</span>}</b><small>{c.hostname ?? '未知主机名'} · MAC {c.mac ?? '未知'} · {c.source} · {c.sshOpen ? 'SSH 可用' : 'SSH 未开放'}</small></span>{c.knownTargetId && c.knownTargetId === connectedId ? <span className="state-label state-ok"><i/>已连接</span> : <button className={`button ${c.robotLike ? 'button-primary' : 'button-subtle'}`} onClick={() => choose(c)} disabled={!c.sshOpen || !!busy}>连接…</button>}</span>) : <small>{searching ? '还没有发现设备，等机器人领取地址…' : '没有发现设备。确认已拔插机器人网线或重启了机器人；也可能是 ufw 挡住了 DHCP。'}</small>}</span>}
       </span></li>
       <li className={`wizard-step ${stepState(s5, !!pick)}`}><span className="wizard-icon">{s5 ? <Check size={14}/> : <span className="wizard-num">5</span>}</span><span className="wizard-copy"><strong>SSH 登录并安装公钥</strong>
         {pick && <form className="login-form" onSubmit={e => { e.preventDefault(); void login() }}>

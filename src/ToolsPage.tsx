@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { Activity, AlertTriangle, ArrowUp, Clock3, Cpu, Download, ExternalLink, File, Folder, FolderUp, Gauge, HardDrive, LoaderCircle, Play, Plug, Plus, RefreshCw, Router, Save, Square, Terminal, Thermometer, Trash2, Upload, Usb, X, Zap } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowUp, Boxes, Camera, CircuitBoard, Clock3, Cpu, Eraser, Eye, Info, Network, Radio, ScrollText, Users, Volume2, Download, ExternalLink, File, Folder, FolderUp, Gauge, HardDrive, LoaderCircle, Play, Plug, Plus, RefreshCw, Router, Save, Square, Terminal, Thermometer, Trash2, Upload, Usb, X, Zap } from 'lucide-react'
 import { displayError, formatBytes, store, type BasicTarget, type LogTone, type RunPrivileged } from './common'
+import { levelOf } from './LogViewerPage'
 
 type Tab = 'monitor' | 'files' | 'commands' | 'forward' | 'process' | 'devices' | 'ros' | 'time'
 type ResourceSample = { at: number; cpu?: number | null; cores: number[]; memTotalKb: number; memAvailableKb: number; swapTotalKb: number; swapFreeKb: number; temps: [string, number][]; gpu?: number | null; net: [string, number, number][]; diskUsedPercent?: number | null; load?: string | null }
@@ -13,7 +14,8 @@ type CommandResult = { output: string; code?: number | null; millis: number }
 type SavedCommand = { id: string; name: string; command: string; sudo: boolean; timeout: number }
 type Forward = { targetId: string; localPort: number; remoteHost: string; remotePort: number; active: boolean }
 type TimeStatus = { robotEpoch: number; localEpoch: number; offset: number; timezone: string; ntp?: boolean | null }
-type ReportSection = { title: string; body: string }
+type ReportItem = { name: string; detail: string; tone: string; value?: number | null }
+type ReportSection = { key: string; title: string; items: ReportItem[]; notes: string[]; lines: string[] }
 type ProcessRow = { pid: number; user: string; cpu: number; mem: number; rssKb: number; elapsedSecs: number; command: string; args: string }
 type RosOverview = { available: boolean; distro?: string | null; nodes: string[]; topics: { name: string; kind: string }[]; note?: string | null }
 
@@ -177,6 +179,7 @@ function CommandsTab({ target, runPrivileged, onLog, onTerminal }: Common & { ac
   const [running, setRunning] = useState('')
   const [error, setError] = useState('')
   const persist = (next: SavedCommand[]) => { setItems(next); store.setJson(key, next) }
+  const clearResult = (id: string) => setResults(r => { const next = { ...r }; delete next[id]; return next })
   const run = async (c: SavedCommand) => {
     setRunning(c.id); setError('')
     try {
@@ -187,7 +190,7 @@ function CommandsTab({ target, runPrivileged, onLog, onTerminal }: Common & { ac
     } catch (e) { setError(displayError(e)) } finally { setRunning('') }
   }
   return <section className="panel detail-panel">
-    <div className="panel-heading"><div className="heading-icon cable-bg"><Terminal size={18}/></div><div><h2>常用命令</h2><p className="link-finder-sub">保存启动脚本、编译、检查命令，一键在机器人上执行并看输出。所有机器人共用这份列表。</p></div><button className="button button-primary push-right" onClick={() => setEdit({ id: newId(), name: '', command: '', sudo: false, timeout: 60 })}><Plus size={14}/>新建</button></div>
+    <div className="panel-heading"><div className="heading-icon cable-bg"><Terminal size={18}/></div><div><h2>常用命令</h2><p className="link-finder-sub">保存启动脚本、编译、检查命令，一键在机器人上执行并看输出。所有机器人共用这份列表。</p></div><span className="command-actions push-right">{Object.keys(results).length > 0 && <button className="button button-subtle" onClick={() => setResults({})}><Eraser size={13}/>清空所有结果</button>}<button className="button button-primary" onClick={() => setEdit({ id: newId(), name: '', command: '', sudo: false, timeout: 60 })}><Plus size={14}/>新建</button></span></div>
     <ErrorLine error={error} onClose={() => setError('')}/>
     {edit && <form className="command-edit" onSubmit={e => { e.preventDefault(); if (!edit.name.trim() || !edit.command.trim()) return; persist(items.some(i => i.id === edit.id) ? items.map(i => i.id === edit.id ? edit : i) : [...items, edit]); setEdit(null) }}>
       <label>名称<input value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} placeholder="如：启动底盘驱动" autoFocus/></label>
@@ -198,7 +201,7 @@ function CommandsTab({ target, runPrivileged, onLog, onTerminal }: Common & { ac
     <div className="command-list">{items.map(c => <div className="command-item" key={c.id}>
       <div className="command-head"><strong>{c.name}{c.sudo && <span className="current-badge muted-badge">sudo</span>}</strong><span className="command-actions"><button className="button button-primary" onClick={() => void run(c)} disabled={!!running}>{running === c.id ? <LoaderCircle className="spin-icon" size={13}/> : <Play size={13}/>}执行</button><button className="button button-subtle" onClick={() => onTerminal(c.sudo ? `sudo sh -c ${JSON.stringify(c.command)}` : c.command)} title="在 SSH 终端里运行（适合长时间运行的程序）"><Terminal size={13}/>在终端运行</button><button className="icon-button" onClick={() => setEdit(c)} title="编辑" aria-label="编辑"><Save size={13}/></button><button className="icon-button" onClick={() => persist(items.filter(i => i.id !== c.id))} title="删除" aria-label="删除"><Trash2 size={13}/></button></span></div>
       <code className="command-code">{c.command}</code>
-      {results[c.id] && <div className="command-output"><small className={results[c.id].code === 0 ? 'ok-text' : 'warn-text'}>{results[c.id].at} · 退出码 {results[c.id].code ?? '未知'} · {(results[c.id].millis / 1000).toFixed(1)} 秒</small><pre>{results[c.id].output || '（没有输出）'}</pre></div>}
+      {results[c.id] && <div className="command-output"><div className="command-result-head"><small className={results[c.id].code === 0 ? 'ok-text' : 'warn-text'}>{results[c.id].at} · 退出码 {results[c.id].code ?? '未知'} · {(results[c.id].millis / 1000).toFixed(1)} 秒</small><span><button className="text-button inline" onClick={() => void navigator.clipboard?.writeText(results[c.id].output)}>复制</button><button className="text-button inline" onClick={() => clearResult(c.id)}>清除结果</button></span></div><pre>{results[c.id].output || '（没有输出）'}</pre></div>}
     </div>)}{!items.length && <p className="small-muted">还没有保存的命令。</p>}</div>
   </section>
 }
@@ -256,16 +259,47 @@ function ProcessTab({ target, active, runPrivileged, onLog }: Common & { active:
   </section>
 }
 
+const DEVICE_ICONS: Record<string, typeof Cpu> = { usb: Usb, serial: Plug, camera: Camera, can: Network, bus: CircuitBoard, audio: Volume2, net: Router, disk: HardDrive, groups: Users, kernel: ScrollText }
+const toneLabel = (tone: string) => tone === 'ok' ? '正常' : tone === 'warn' ? '注意' : tone === 'err' ? '异常' : ''
+
 function DevicesTab({ target, active }: Common & { active: boolean }) {
   const [sections, setSections] = useState<ReportSection[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const load = async () => { setLoading(true); setError(''); try { setSections(await invoke<ReportSection[]>('peripherals_report', { targetId: target.id })) } catch (e) { setError(displayError(e)) } finally { setLoading(false) } }
+  const [checkedAt, setCheckedAt] = useState('')
+  const load = async () => {
+    setLoading(true); setError('')
+    try { setSections(await invoke<ReportSection[]>('peripherals_report', { targetId: target.id })); setCheckedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false })) }
+    catch (e) { setError(displayError(e)) } finally { setLoading(false) }
+  }
   useEffect(() => { if (active && !sections) void load() }, [active, target.id])
+  const cards = sections?.filter(s => s.key !== 'kernel') ?? []
+  const kernel = sections?.find(s => s.key === 'kernel')
+  const issues = cards.reduce((n, s) => n + s.items.filter(i => i.tone === 'warn' || i.tone === 'err').length, 0)
   return <section className="panel detail-panel">
-    <div className="panel-heading"><div className="heading-icon cable-bg"><Usb size={18}/></div><div><h2>外设检查</h2><p className="link-finder-sub">USB、串口、摄像头、CAN、I2C/SPI、声卡、磁盘，以及最近的相关内核消息。</p></div><button className="button button-subtle push-right" onClick={() => void load()} disabled={loading}>{loading ? <LoaderCircle className="spin-icon" size={13}/> : <RefreshCw size={13}/>}重新检查</button></div>
+    <div className="panel-heading"><div className="heading-icon cable-bg"><Usb size={18}/></div><div><h2>外设检查</h2><p className="link-finder-sub">USB、串口、摄像头、CAN、I2C/SPI、声卡、网口、磁盘和访问权限。</p></div><button className="button button-subtle push-right" onClick={() => void load()} disabled={loading}>{loading ? <LoaderCircle className="spin-icon" size={13}/> : <RefreshCw size={13}/>}重新检查</button></div>
     <ErrorLine error={error} onClose={() => setError('')}/>
-    <div className="report-grid">{sections?.map(s => <div className="report-card" key={s.title}><div className="section-kicker">{s.title}</div><pre>{s.body || '（无）'}</pre></div>)}</div>
+    {!sections && loading && <div className="empty-state"><LoaderCircle className="spin-icon" size={14}/><span>正在检查机器人外设…</span></div>}
+    {sections && <>
+      <div className="device-summary">
+        {cards.filter(s => !['groups', 'net', 'disk'].includes(s.key)).map(s => { const Icon = DEVICE_ICONS[s.key] ?? Cpu; return <span key={s.key} className={s.items.length ? '' : 'none'}><Icon size={13}/>{s.title}<b>{s.items.length}</b></span> })}
+        <em className={issues ? 'warn' : 'ok'}>{issues ? `${issues} 项需要注意` : '没有发现问题'}{checkedAt && ` · ${checkedAt} 检查`}</em>
+      </div>
+      <div className="device-grid">{cards.map(s => { const Icon = DEVICE_ICONS[s.key] ?? Cpu; return <div className="device-card" key={s.key}>
+        <div className="device-card-head"><span className="device-card-icon"><Icon size={15}/></span><strong>{s.title}</strong><span className="device-count">{s.items.length}</span></div>
+        {s.items.length ? <ul className="device-rows">{s.items.map((it, i) => <li key={`${it.name}-${i}`} className={`tone-${it.tone || 'none'}`}>
+          <i className="device-dot" title={toneLabel(it.tone)}/>
+          <span className="device-copy"><b className={it.name.startsWith('/') || s.key === 'net' ? 'mono' : ''}>{it.name}</b><small>{it.detail}</small>{it.value != null && <span className="device-bar"><span style={{ width: `${Math.min(100, it.value)}%` }}/></span>}</span>
+          {it.value != null && <span className="device-value">{it.value}%</span>}
+        </li>)}</ul> : <p className="device-empty">未检测到</p>}
+        {s.notes.map(n => <p className="device-note" key={n}>{n}</p>)}
+      </div> })}</div>
+      {kernel && <div className="device-card device-kernel">
+        <div className="device-card-head"><span className="device-card-icon"><ScrollText size={15}/></span><strong>{kernel.title}</strong><span className="device-sub">USB、串口、摄像头、CAN、I2C 相关和错误，最近 30 条</span></div>
+        {kernel.lines.length ? <div className="device-log">{kernel.lines.map((l, i) => <div key={i} className={`log-line ${levelOf(l)}`}>{l}</div>)}</div> : <p className="device-empty">没有相关内核消息</p>}
+        {kernel.notes.map(n => <p className="device-note" key={n}>{n}</p>)}
+      </div>}
+    </>}
   </section>
 }
 
@@ -275,7 +309,8 @@ function RosTab({ target, active }: Common & { active: boolean }) {
   const [overview, setOverview] = useState<RosOverview | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
+  const [topicQuery, setTopicQuery] = useState('')
+  const [nodeQuery, setNodeQuery] = useState('')
   const [detail, setDetail] = useState<{ topic: string; action: string; text: string; loading: boolean } | null>(null)
   const args = () => ({ targetId: target.id, domain: domain.trim() === '' ? null : Number(domain), setup: setup.trim() || null })
   const load = async () => {
@@ -286,22 +321,37 @@ function RosTab({ target, active }: Common & { active: boolean }) {
   useEffect(() => { if (active && !overview) void load() }, [active, target.id])
   const topicAction = async (topic: string, action: 'echo' | 'hz' | 'info') => {
     setDetail({ topic, action, text: '', loading: true })
-    try { const text = await invoke<string>('ros2_topic', { ...args(), topic, action }); setDetail({ topic, action, text, loading: false }) }
-    catch (e) { setDetail({ topic, action, text: displayError(e), loading: false }) }
+    try { const text = await invoke<string>('ros2_topic', { ...args(), topic, action }); setDetail(d => d && d.topic === topic && d.action === action ? { topic, action, text, loading: false } : d) }
+    catch (e) { setDetail(d => d && d.topic === topic && d.action === action ? { topic, action, text: displayError(e), loading: false } : d) }
   }
-  const topics = overview?.topics.filter(t => !query || `${t.name} ${t.kind}`.toLowerCase().includes(query.toLowerCase())) ?? []
+  const match = (text: string, q: string) => !q || text.toLowerCase().includes(q.toLowerCase())
+  const topics = overview?.topics.filter(t => match(`${t.name} ${t.kind}`, topicQuery)) ?? []
+  const nodes = overview?.nodes.filter(n => match(n, nodeQuery)) ?? []
+  const ACTIONS: { id: 'echo' | 'hz' | 'info'; label: string; icon: typeof Cpu }[] = [{ id: 'echo', label: '看一条', icon: Eye }, { id: 'hz', label: '频率', icon: Activity }, { id: 'info', label: '信息', icon: Info }]
   return <section className="panel detail-panel">
-    <div className="panel-heading"><div className="heading-icon cable-bg"><Zap size={18}/></div><div><h2>ROS 2</h2><p className="link-finder-sub">节点、话题列表，查看一条消息、频率和发布/订阅者。</p></div></div>
-    <form className="share-row" onSubmit={e => { e.preventDefault(); void load() }}><label>ROS_DOMAIN_ID<input value={domain} onChange={e => setDomain(e.target.value.replace(/\D/g, ''))} placeholder="默认" inputMode="numeric"/></label><label className="grow">工作空间 setup（可选）<input value={setup} onChange={e => setSetup(e.target.value)} placeholder="~/ros2_ws/install/setup.sh" spellCheck={false}/></label><button className="button button-primary" type="submit" disabled={loading}>{loading ? <LoaderCircle className="spin-icon" size={13}/> : <RefreshCw size={13}/>}读取</button></form>
+    <div className="panel-heading"><div className="heading-icon cable-bg"><Zap size={18}/></div><div><h2>ROS 2</h2><p className="link-finder-sub">节点和话题列表；选中话题可以看一条消息、测频率、看发布者和订阅者。</p></div></div>
+    <form className="ros-config" onSubmit={e => { e.preventDefault(); void load() }}><label>ROS_DOMAIN_ID<input value={domain} onChange={e => setDomain(e.target.value.replace(/\D/g, ''))} placeholder="默认 0" inputMode="numeric"/></label><label className="grow">工作空间 setup（可选，自定义消息类型需要）<input value={setup} onChange={e => setSetup(e.target.value)} placeholder="~/ros2_ws/install/setup.sh" spellCheck={false}/></label><button className="button button-primary" type="submit" disabled={loading}>{loading ? <LoaderCircle className="spin-icon" size={13}/> : <RefreshCw size={13}/>}{overview ? '刷新' : '读取'}</button></form>
     <ErrorLine error={error} onClose={() => setError('')}/>
-    {overview && <>
-      <p className="small-muted">{overview.available ? `ROS 2 ${overview.distro ?? ''} · ${overview.nodes.length} 个节点 · ${overview.topics.length} 个话题` : ''}{overview.note ? ` ${overview.note}` : ''}</p>
-      {overview.available && <div className="ros-grid">
-        <div><div className="section-kicker">节点</div><div className="ros-list">{overview.nodes.map(n => <code key={n}>{n}</code>)}{!overview.nodes.length && <p className="small-muted">没有发现节点（检查 ROS_DOMAIN_ID）</p>}</div></div>
-        <div><div className="section-kicker">话题 <input className="inline-search" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索" spellCheck={false}/></div><div className="ros-list">{topics.map(t => <div className="ros-topic" key={t.name}><span><code>{t.name}</code><small>{t.kind}</small></span><span className="ros-actions"><button className="text-button inline" onClick={() => void topicAction(t.name, 'echo')}>看一条</button><button className="text-button inline" onClick={() => void topicAction(t.name, 'hz')}>频率</button><button className="text-button inline" onClick={() => void topicAction(t.name, 'info')}>信息</button></span></div>)}</div></div>
-      </div>}
+    {!overview && loading && <div className="empty-state"><LoaderCircle className="spin-icon" size={14}/><span>正在读取节点和话题（最多约 25 秒）…</span></div>}
+    {overview && !overview.available && <div className="inline-hint"><AlertTriangle size={14}/><span>{overview.note ?? '没有找到 ROS 2'}</span></div>}
+    {overview?.available && <>
+      <div className="ros-stats"><span><small>发行版</small><b>{overview.distro || '未知'}</b></span><span><small>节点</small><b>{overview.nodes.length}</b></span><span><small>话题</small><b>{overview.topics.length}</b></span><span><small>DOMAIN_ID</small><b>{domain || '0'}</b></span>{overview.note && <em>{overview.note}</em>}</div>
+      <div className="ros-grid">
+        <div className="device-card ros-card">
+          <div className="device-card-head"><span className="device-card-icon"><Boxes size={15}/></span><strong>节点</strong><span className="device-count">{nodes.length}</span><input className="inline-search push-right" value={nodeQuery} onChange={e => setNodeQuery(e.target.value)} placeholder="搜索节点" spellCheck={false}/></div>
+          <ul className="ros-rows">{nodes.map(n => <li key={n}><i className="device-dot"/><code>{n}</code></li>)}{!nodes.length && <p className="device-empty">{overview.nodes.length ? '没有匹配的节点' : '没有发现节点，检查 ROS_DOMAIN_ID 是否一致'}</p>}</ul>
+        </div>
+        <div className="device-card ros-card">
+          <div className="device-card-head"><span className="device-card-icon"><Radio size={15}/></span><strong>话题</strong><span className="device-count">{topics.length}</span><input className="inline-search push-right" value={topicQuery} onChange={e => setTopicQuery(e.target.value)} placeholder="搜索话题或类型" spellCheck={false}/></div>
+          <ul className="ros-rows topics">{topics.map(t => { const open = detail?.topic === t.name; return <li key={t.name} className={open ? 'open' : ''}>
+            <div className="ros-topic-row"><span className="ros-topic-copy"><code>{t.name}</code><small>{t.kind}</small></span>
+              <span className="ros-seg">{ACTIONS.map(a => { const Icon = a.icon; return <button key={a.id} type="button" className={open && detail?.action === a.id ? 'on' : ''} onClick={() => void topicAction(t.name, a.id)} title={`ros2 topic ${a.id} ${t.name}`}><Icon size={12}/>{a.label}</button> })}</span>
+            </div>
+            {open && detail && <div className="ros-detail"><div className="ros-detail-head"><code>ros2 topic {detail.action} {detail.topic}</code><button className="icon-button" onClick={() => setDetail(null)} aria-label="收起"><X size={13}/></button></div>{detail.loading ? <div className="empty-state"><LoaderCircle className="spin-icon" size={14}/><span>等待中（最多 8 秒）…</span></div> : <pre>{detail.text || '（没有输出）'}</pre>}</div>}
+          </li> })}{!topics.length && <p className="device-empty">没有匹配的话题</p>}</ul>
+        </div>
+      </div>
     </>}
-    {detail && <div className="command-output"><div className="command-head"><small>ros2 topic {detail.action} {detail.topic}</small><button className="icon-button" onClick={() => setDetail(null)} aria-label="关闭"><X size={13}/></button></div>{detail.loading ? <div className="empty-state"><LoaderCircle className="spin-icon" size={14}/><span>等待中（最多 8 秒）…</span></div> : <pre>{detail.text}</pre>}</div>}
   </section>
 }
 

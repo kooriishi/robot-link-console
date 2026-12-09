@@ -75,6 +75,58 @@ fn valid_unit(unit: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'@' | b'.' | b'_' | b'-' | b':'))
 }
 
+/// What the user typed in the journal box: a unit name, or a pasted command such as
+/// `journalctl --user -u robot-voice.service`. Returns (user scope, unit).
+fn parse_journal_arg(arg: &str, user: bool) -> Result<(bool, String), String> {
+    let mut user = user;
+    let mut unit = String::new();
+    let mut tokens = arg.split_whitespace().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            "journalctl" | "sudo" | "-f" | "--follow" | "--no-pager" | "-e" | "-x" => {}
+            "--user" => user = true,
+            "--system" => user = false,
+            "-u" | "--unit" => unit = tokens.next().unwrap_or_default().to_string(),
+            "--user-unit" => {
+                user = true;
+                unit = tokens.next().unwrap_or_default().to_string();
+            }
+            "-n" | "--lines" | "-o" | "--output" | "-p" | "--priority" => {
+                tokens.next();
+            }
+            t if t.starts_with("--unit=") => unit = t["--unit=".len()..].to_string(),
+            t if t.starts_with("--user-unit=") => {
+                user = true;
+                unit = t["--user-unit=".len()..].to_string();
+            }
+            t if t.starts_with('-') => return Err(format!("不支持的 journalctl 参数：{t}")),
+            t => unit = t.to_string(),
+        }
+    }
+    if !unit.is_empty() && !valid_unit(&unit) {
+        return Err("服务名无效".into());
+    }
+    Ok((user, unit))
+}
+
+/// User services (`systemctl --user`) log under `_SYSTEMD_USER_UNIT`. `--user-unit=` also matches
+/// systemd's own start/stop lines but filters on the caller's UID, so under sudo the fields are
+/// matched directly. Without a unit, `--user` reads the user's own journal.
+fn journal_command(arg: &str, user: bool, lines: u32, sudo: bool) -> Result<String, String> {
+    let (user, unit) = parse_journal_arg(arg, user)?;
+    let base = format!("exec journalctl -f -n {lines} --no-pager -o short-iso");
+    let q = ssh::shell_quote(&unit);
+    Ok(match (user, unit.is_empty(), sudo) {
+        (false, true, _) => base,
+        (false, false, _) => format!("{base} -u {q}"),
+        (true, true, _) => format!("{base} --user"),
+        (true, false, false) => format!("{base} --user-unit={q}"),
+        (true, false, true) => format!(
+            "{base} _SYSTEMD_USER_UNIT={unit} + USER_UNIT={unit} + UNIT={unit}"
+        ),
+    })
+}
+
 fn emit_stream(app: &AppHandle, id: &str, data: &[u8]) {
     let _ = app.emit(
         "stream-data",
@@ -102,19 +154,8 @@ pub fn stream_start(
     let lines = lines.unwrap_or(300).clamp(10, 5000);
     let command = match kind.as_str() {
         "file" => format!("exec tail -n {lines} -F -- {}", remote_path(&arg)?),
-        "journal" => {
-            let unit = arg.trim();
-            if !unit.is_empty() && !valid_unit(unit) {
-                return Err("服务名无效".into());
-            }
-            format!(
-                "exec journalctl -f -n {lines} --no-pager -o short-iso{}",
-                if unit.is_empty() {
-                    String::new()
-                } else {
-                    format!(" -u {}", ssh::shell_quote(unit))
-                }
-            )
+        "journal" | "journal-user" => {
+            journal_command(&arg, kind == "journal-user", lines, sudo_password.is_some())?
         }
         "dmesg" => "exec dmesg -w -T".into(),
         _ => return Err("不支持的日志来源".into()),
@@ -914,22 +955,128 @@ pub fn resource_sample(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportSection {
+    pub key: String,
     pub title: String,
-    pub body: String,
+    pub items: Vec<ReportItem>,
+    pub notes: Vec<String>,
+    pub lines: Vec<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportItem {
+    pub name: String,
+    pub detail: String,
+    /// "ok" | "warn" | "err" | "muted" | ""
+    pub tone: String,
+    /// Optional 0–100 value shown as a bar (disk usage).
+    pub value: Option<f64>,
+}
+
+// Structured lines: `@@SEC key|title`, then `I\tname\tdetail\ttone[\tvalue]`, `N\tnote`, `L\tlog line`.
 const PERIPHERALS_SCRIPT: &str = r#"export LC_ALL=C
-sec() { printf '@@SEC %s\n' "$1"; }
-sec 'USB 设备'; (command -v lsusb >/dev/null && lsusb) || ls /sys/bus/usb/devices 2>/dev/null
-sec '串口'; ls -l /dev/ttyUSB* /dev/ttyACM* /dev/ttyTHS* /dev/ttyS[0-3] 2>/dev/null || echo '没有 USB/ACM 串口'; ls -l /dev/serial/by-id 2>/dev/null
-sec '摄像头'; (command -v v4l2-ctl >/dev/null && v4l2-ctl --list-devices 2>&1) || ls -l /dev/video* 2>/dev/null || echo '没有 /dev/video*'
-sec 'CAN 总线'; ip -details -br link show type can 2>/dev/null; ip -details link show type can 2>/dev/null | grep -E 'bitrate|state' | head -n 20; [ -z "$(ip link show type can 2>/dev/null)" ] && echo '没有 CAN 接口'
-sec 'I2C / SPI'; ls /dev/i2c-* /dev/spidev* 2>/dev/null || echo '没有 i2c/spidev 设备节点'
-sec '音频声卡'; cat /proc/asound/cards 2>/dev/null || echo '没有声卡'
-sec '网口'; ip -br link 2>/dev/null; ip -br -4 addr 2>/dev/null
-sec '磁盘'; lsblk -o NAME,SIZE,TYPE,MOUNTPOINT 2>/dev/null; df -h -x tmpfs -x devtmpfs -x squashfs 2>/dev/null
-sec '最近内核消息（USB / 驱动）'; dmesg 2>/dev/null | grep -iE 'usb|tty|video|can|error' | tail -n 25 || echo '无权读取 dmesg（可在终端用 sudo dmesg）'
-sec '用户组（访问串口/摄像头需要 dialout / video）'; id
+T=$(printf '\t')
+sec() { printf '@@SEC %s|%s\n' "$1" "$2"; }
+item() { printf 'I\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"; }
+note() { printf 'N\t%s\n' "$1"; }
+access() { if [ -r "$1" ] && [ -w "$1" ]; then echo ok; else echo warn; fi; }
+
+sec usb 'USB 设备'
+if command -v lsusb >/dev/null 2>&1; then
+  lsusb 2>/dev/null | while IFS= read -r l; do
+    id=$(printf '%s' "$l" | sed -n 's/.*ID \([0-9a-fA-F]\{4\}:[0-9a-fA-F]\{4\}\).*/\1/p')
+    name=$(printf '%s' "$l" | sed 's/.*ID [0-9a-fA-F]\{4\}:[0-9a-fA-F]\{4\} *//')
+    bus=$(printf '%s' "$l" | sed -n 's/^Bus \([0-9]*\) Device \([0-9]*\).*/\1-\2/p')
+    case "$name" in *"root hub"*) continue;; esac
+    tone=''; case "$name" in *[Hh][Uu][Bb]*) tone=muted;; esac
+    item "${name:-未知设备}" "ID $id · 总线 $bus" "$tone"
+  done
+else
+  for d in /sys/bus/usb/devices/*; do
+    [ -f "$d/idVendor" ] || continue
+    item "$(cat "$d/product" 2>/dev/null || echo 未知设备)" "ID $(cat "$d/idVendor"):$(cat "$d/idProduct")" ''
+  done
+  note '机器人没有 lsusb，名称可能不全（apt install usbutils）'
+fi
+
+sec serial '串口'
+for d in /dev/ttyUSB* /dev/ttyACM* /dev/ttyTHS* /dev/ttyAMA* /dev/ttyCH*; do
+  [ -e "$d" ] || continue
+  id=''
+  for l in /dev/serial/by-id/*; do [ -e "$l" ] && [ "$(readlink -f "$l")" = "$d" ] && id=$(basename "$l"); done
+  grp=$(stat -c %G "$d" 2>/dev/null)
+  tone=$(access "$d")
+  if [ "$tone" = ok ]; then acc='可读写'; else acc="无权限，需加入 $grp 组"; fi
+  item "$d" "${id:-无 by-id 名称} · $acc" "$tone"
+done
+n=$(ls -d /dev/ttyS[0-9]* 2>/dev/null | wc -l)
+[ "$n" -gt 0 ] && note "另有 $n 个板载串口 /dev/ttyS*，未列出"
+
+sec camera '摄像头'
+for d in /dev/video*; do
+  [ -e "$d" ] || continue
+  n=$(basename "$d"); name=$(cat "/sys/class/video4linux/$n/name" 2>/dev/null)
+  tone=$(access "$d")
+  if [ "$tone" = ok ]; then acc='可访问'; else acc='无权限，需加入 video 组'; fi
+  item "$d" "${name:-未知} · $acc" "$tone"
+done
+
+sec can 'CAN 总线'
+for c in /sys/class/net/*; do
+  [ "$(cat "$c/type" 2>/dev/null)" = 280 ] || continue
+  n=$(basename "$c"); st=$(cat "$c/operstate" 2>/dev/null)
+  br=$(ip -details link show "$n" 2>/dev/null | sed -n 's/.*bitrate \([0-9]*\).*/\1/p' | head -n 1)
+  tone=warn; case "$st" in up|unknown) tone=ok;; esac
+  item "$n" "状态 $st${br:+ · 波特率 $br}" "$tone"
+done
+
+sec bus 'I2C / SPI'
+for d in /dev/i2c-*; do
+  [ -e "$d" ] || continue
+  n=$(basename "$d"); name=$(cat "/sys/class/i2c-dev/$n/name" 2>/dev/null)
+  item "$d" "${name:-I2C 总线}" ''
+done
+for d in /dev/spidev*; do [ -e "$d" ] && item "$d" 'SPI 设备' ''; done
+
+sec audio '声卡'
+if [ -r /proc/asound/cards ]; then
+  sed -n 's/^ *\([0-9][0-9]*\) \[\([^]]*\)\]: *\(.*\)$/\1\t\2\t\3/p' /proc/asound/cards | while IFS="$T" read -r i id desc; do
+    id=$(echo $id); item "card $i · $id" "$desc" ''
+  done
+fi
+
+sec net '网口'
+for c in /sys/class/net/*; do
+  n=$(basename "$c")
+  case "$n" in lo|veth*|docker*|br-*) continue;; esac
+  st=$(cat "$c/operstate" 2>/dev/null); mac=$(cat "$c/address" 2>/dev/null)
+  ip4=$(ip -o -4 addr show dev "$n" 2>/dev/null | awk '{printf "%s%s", s, $4; s=" "}')
+  tone=muted; [ "$st" = up ] && tone=ok
+  item "$n" "$st · $mac${ip4:+ · $ip4}" "$tone"
+done
+
+sec disk '磁盘'
+df -hP -x tmpfs -x devtmpfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 {print $6"\t"$2"\t"$3"\t"$5"\t"$1}' | while IFS="$T" read -r mnt size used pct dev; do
+  p=${pct%\%}; tone=ok
+  [ "$p" -ge 85 ] 2>/dev/null && tone=warn
+  [ "$p" -ge 95 ] 2>/dev/null && tone=err
+  item "$mnt" "已用 $used / $size · $dev" "$tone" "$p"
+done
+
+sec groups '用户权限组'
+g=" $(id -nG) "; u=$(id -un)
+for want in dialout video audio i2c gpio plugdev; do
+  getent group "$want" >/dev/null 2>&1 || continue
+  case "$g" in *" $want "*) item "$want" '已加入' ok;; *) item "$want" "未加入 · sudo usermod -aG $want $u（重新登录生效）" warn;; esac
+done
+note "当前用户 $u"
+
+sec kernel '最近内核消息'
+if dmesg >/dev/null 2>&1; then
+  dmesg -T 2>/dev/null | grep -iE 'usb [0-9]|ttyUSB|ttyACM|ttyTHS|uvcvideo|video[0-9]|can[0-9]|i2c|spi[0-9]|error|fail' | tail -n 30 | sed 's/^/L\t/'
+else
+  note '没有权限读取 dmesg，可以在「日志查看」里选 dmesg 并用 sudo 查看'
+fi
 exit 0
 "#;
 
@@ -937,11 +1084,36 @@ pub fn parse_sections(text: &str) -> Vec<ReportSection> {
     text.split("@@SEC ")
         .skip(1)
         .map(|block| {
-            let (title, body) = block.split_once('\n').unwrap_or((block, ""));
-            ReportSection {
-                title: title.trim().to_string(),
-                body: body.trim_end().to_string(),
+            let (head, body) = block.split_once('\n').unwrap_or((block, ""));
+            let (key, title) = head.trim().split_once('|').unwrap_or(("", head.trim()));
+            let mut section = ReportSection {
+                key: key.to_string(),
+                title: title.to_string(),
+                items: Vec::new(),
+                notes: Vec::new(),
+                lines: Vec::new(),
+            };
+            for line in body.lines() {
+                let mut parts = line.split('\t');
+                match parts.next() {
+                    Some("I") => {
+                        let name = parts.next().unwrap_or_default().trim().to_string();
+                        if name.is_empty() {
+                            continue;
+                        }
+                        section.items.push(ReportItem {
+                            name,
+                            detail: parts.next().unwrap_or_default().trim().to_string(),
+                            tone: parts.next().unwrap_or_default().trim().to_string(),
+                            value: parts.next().and_then(|v| v.trim().parse().ok()),
+                        });
+                    }
+                    Some("N") => section.notes.push(parts.collect::<Vec<_>>().join(" ")),
+                    Some("L") => section.lines.push(parts.collect::<Vec<_>>().join("\t")),
+                    _ => {}
+                }
             }
+            section
         })
         .collect()
 }
@@ -1223,6 +1395,19 @@ pub fn ros2_topic(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn journal_arguments() {
+        use super::journal_command as j;
+        assert_eq!(j("", false, 300, false).unwrap(), "exec journalctl -f -n 300 --no-pager -o short-iso");
+        assert!(j("robot.service", false, 10, false).unwrap().ends_with(" -u 'robot.service'"));
+        assert!(j("journalctl --user -u robot-voice.service", false, 10, false).unwrap().ends_with(" --user-unit='robot-voice.service'"));
+        assert!(j("robot-voice.service", true, 10, false).unwrap().ends_with(" --user-unit='robot-voice.service'"));
+        assert!(j("--user-unit=a.service", false, 10, true).unwrap().ends_with(" _SYSTEMD_USER_UNIT=a.service + USER_UNIT=a.service + UNIT=a.service"));
+        assert!(j("--user", false, 10, false).unwrap().ends_with(" --user"));
+        assert!(j("-u 'x;rm'", false, 10, false).is_err());
+        assert!(j("--since today", false, 10, false).is_err());
+    }
+
     use super::*;
 
     #[test]
@@ -1305,9 +1490,15 @@ mod tests {
 
     #[test]
     fn sections_parse() {
-        let s = parse_sections("@@SEC 串口\n/dev/ttyUSB0\n@@SEC CAN\nnone\n");
-        assert_eq!(s.len(), 2);
-        assert_eq!(s[0].title, "串口");
-        assert_eq!(s[1].body, "none");
+        let s = parse_sections(
+            "@@SEC serial|串口\nI\t/dev/ttyUSB0\tusb-1a86 · 可读写\tok\t\nN\t另有 4 个\n@@SEC disk|磁盘\nI\t/\t已用 9G / 20G\twarn\t87\n@@SEC kernel|内核\nL\t[x] usb 1-1: new\n",
+        );
+        assert_eq!(s.len(), 3);
+        assert_eq!((s[0].key.as_str(), s[0].title.as_str()), ("serial", "串口"));
+        assert_eq!(s[0].items[0].tone, "ok");
+        assert_eq!(s[0].items[0].value, None);
+        assert_eq!(s[0].notes, vec!["另有 4 个"]);
+        assert_eq!(s[1].items[0].value, Some(87.0));
+        assert_eq!(s[2].lines, vec!["[x] usb 1-1: new"]);
     }
 }
