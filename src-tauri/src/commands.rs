@@ -121,10 +121,11 @@ pub fn save_target(state: State<'_, AppState>, draft: TargetDraft) -> Result<Tar
     }
     let host = validate_host(&draft.host)?;
     let username = validate_username(&draft.username)?;
-    let id = draft
-        .id
-        .filter(|id| Uuid::parse_str(id).is_ok())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let id = match draft.id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) if Uuid::parse_str(id).is_ok() => id.to_string(),
+        Some(_) => return Err("设备 ID 无效，请重新打开编辑窗口".into()),
+        None => Uuid::new_v4().to_string(),
+    };
     let mut targets = state.load_targets()?;
     let previous = targets.iter().find(|t| t.id == id).cloned();
     let mut macs = previous
@@ -156,6 +157,14 @@ pub fn save_target(state: State<'_, AppState>, draft: TargetDraft) -> Result<Tar
         hostname: previous.as_ref().and_then(|t| t.hostname.clone()),
         link: previous.as_ref().and_then(|t| t.link.clone()),
     };
+    if targets.iter().any(|t| {
+        t.id != target.id
+            && t.host == target.host
+            && t.port == target.port
+            && t.username == target.username
+    }) {
+        return Err("该 SSH 目标已存在，请从设备列表中编辑或选择它".into());
+    }
     if let Some(existing) = targets.iter_mut().find(|t| t.id == target.id) {
         // Edited address/login: the open SSH channel belongs to the old one.
         if existing.host != target.host
@@ -166,11 +175,6 @@ pub fn save_target(state: State<'_, AppState>, draft: TargetDraft) -> Result<Tar
         }
         *existing = target.clone();
     } else {
-        if targets.iter().any(|t| {
-            t.host == target.host && t.port == target.port && t.username == target.username
-        }) {
-            return Err("该 SSH 目标已存在，请从设备列表中编辑或选择它".into());
-        }
         targets.push(target.clone());
     }
     state.save_targets(&targets)?;
@@ -187,7 +191,8 @@ pub fn delete_target(state: State<'_, AppState>, id: String) -> Result<(), Strin
         .ok_or("找不到所选机器人")?;
     targets.retain(|t| t.id != id);
     state.save_targets(&targets)?;
-    let _ = ssh::forget_host_key(&state, &target);
+    ssh::forget_host_key(&state, &target)
+        .map_err(|e| format!("设备已删除，但清除主机指纹失败：{e}"))?;
     Ok(())
 }
 
@@ -277,12 +282,15 @@ pub fn set_key_login(
     let target = ssh::lookup_target(&state, &target_id)?;
     if enabled {
         ssh::install_app_key(&state, &target)?;
-    } else if let Ok(key) = ssh::app_public_key(&state) {
+    } else {
+        let key = ssh::app_public_key(&state)
+            .map_err(|e| format!("无法读取本机公钥，未关闭免密连接：{e}"))?;
         let script = format!(
             "f=\"$HOME/.ssh/authorized_keys\"; [ -f \"$f\" ] && grep -vxF {key} \"$f\" > \"$f.robolink\"; [ -f \"$f.robolink\" ] && cat \"$f.robolink\" > \"$f\"; rm -f \"$f.robolink\"",
             key = ssh::shell_quote(&key)
         );
-        let _ = ssh::remote_command(&state, &target, &script);
+        ssh::remote_command(&state, &target, &script)
+            .map_err(|e| format!("无法从机器人移除公钥，未关闭免密连接：{e}"))?;
     }
     let mut targets = state.load_targets()?;
     let entry = targets
@@ -520,7 +528,8 @@ pub fn collect_diagnostics(
     let mut options = sudo_options(&sudo_password);
     options.timeout_secs = Some(60);
     let body = ssh::remote_command_with(&state, &target, DIAGNOSTICS_SCRIPT, options)?;
-    let stamp = command_text("date", &["+%Y%m%d-%H%M%S"]).unwrap_or_else(|_| "report".into());
+    let stamp =
+        command_text("date", &["+%Y%m%d-%H%M%S-%3N"]).unwrap_or_else(|_| "report".into());
     let safe_name = target
         .name
         .chars()

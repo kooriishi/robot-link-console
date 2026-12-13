@@ -474,12 +474,22 @@ fn mac_matches(mac: &str, prefixes: &[String]) -> bool {
 }
 
 /// dnsmasq lease lines: `<expiry> <mac> <ip> <hostname|*> <client-id|*>`.
+/// Expired leases are dropped; expiry 0 means the lease never expires.
 pub fn parse_leases(text: &str) -> Vec<(Ipv4Addr, String, Option<String>)> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     text.lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split_whitespace().collect();
             if f.len() < 4 {
                 return None;
+            }
+            if let Ok(expiry) = f[0].parse::<u64>() {
+                if expiry != 0 && expiry < now {
+                    return None;
+                }
             }
             let ip = f[2].parse::<Ipv4Addr>().ok()?;
             let mac = normalize_mac(f[1])?;
@@ -567,11 +577,15 @@ pub fn wired_find(
         if let Some((ip, prefix)) = local {
             let net = format!("{}/{}", network_of(ip, prefix), prefix);
             if has_program("nmap") && prefix >= 20 {
-                let _ = Command::new("nmap")
+                let ok = Command::new("nmap")
                     .args(["-sn", "-n", "-T4", "--max-retries", "1", &net])
-                    .output();
-                swept = Some(format!("nmap -sn {net}"));
-            } else {
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if ok {
+                    swept = Some(format!("nmap -sn {net}"));
+                }
+            } else if prefix >= 22 {
                 nudge_subnet(ip, prefix);
                 swept = Some(format!("内置扫描 {net}"));
             }
@@ -1038,8 +1052,9 @@ mod tests {
     #[test]
     fn leases_and_prefixes() {
         let leases = parse_leases(
-            "1765000000 48:b0:2d:11:22:33 192.168.77.23 hoson-robot-1 01:48:b0:2d:11:22:33\n\
-             1765000000 aa:bb:cc:dd:ee:ff 192.168.77.40 * *\nbroken line\n",
+            "4102444800 48:b0:2d:11:22:33 192.168.77.23 hoson-robot-1 01:48:b0:2d:11:22:33\n\
+             0 aa:bb:cc:dd:ee:ff 192.168.77.40 * *\n\
+             1000000000 48:b0:2d:99:99:99 192.168.77.99 expired *\nbroken line\n",
         );
         assert_eq!(leases.len(), 2);
         assert_eq!(leases[0].2.as_deref(), Some("hoson-robot-1"));

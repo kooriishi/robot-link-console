@@ -351,6 +351,20 @@ fn wait_ssh(mut child: Child, what: &str) -> Result<(), String> {
     }
 }
 
+fn wait_tar(child: Option<Child>, what: &str) -> Result<(), String> {
+    let Some(mut child) = child else { return Ok(()) };
+    let mut err = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut err);
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{what}失败：{}", err.trim()))
+    }
+}
+
 /// Copies a local file (or a whole folder, via tar) into a folder on the robot.
 #[tauri::command(async)]
 pub fn transfer_upload(
@@ -375,8 +389,10 @@ pub fn transfer_upload(
     if meta.is_dir() {
         cmd.arg(format!("mkdir -p -- {dir} && tar -C {dir} -xf -"));
     } else {
+        // Write to a temp file first so a failed upload cannot truncate
+        // the existing file on the robot.
         cmd.arg(format!(
-            "mkdir -p -- {dir} && cat > {dir}/{}",
+            "mkdir -p -- {dir} && tmp={dir}/.robolink-upload-$$-{0} && trap 'rm -f -- \"$tmp\"' EXIT && cat > \"$tmp\" && mv -f -- \"$tmp\" {dir}/{0} && trap - EXIT",
             ssh::shell_quote(&name)
         ));
     }
@@ -386,19 +402,22 @@ pub fn transfer_upload(
     let mut child = cmd.spawn().map_err(|e| format!("启动 SSH 失败：{e}"))?;
     let mut stdin = child.stdin.take().ok_or("无法写入")?;
     let total = if meta.is_dir() { 0 } else { meta.len() };
+    let mut tar_child: Option<Child> = None;
     let mut reader: Box<dyn Read> = if meta.is_dir() {
         let parent = source.parent().unwrap_or(Path::new("/"));
-        let tar = Command::new("tar")
+        let mut tar = Command::new("tar")
             .arg("-C")
             .arg(parent)
             .arg("-cf")
             .arg("-")
             .arg(&name)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("无法打包文件夹：{e}"))?;
-        Box::new(tar.stdout.ok_or("无法打包文件夹")?)
+        let stdout = tar.stdout.take().ok_or("无法打包文件夹")?;
+        tar_child = Some(tar);
+        Box::new(stdout)
     } else {
         Box::new(fs::File::open(&source).map_err(|e| e.to_string())?)
     };
@@ -427,7 +446,9 @@ pub fn transfer_upload(
         }
     }
     drop(stdin);
+    let tar_result = wait_tar(tar_child, "打包文件夹");
     wait_ssh(child, "上传")?;
+    tar_result?;
     let _ = app.emit(
         "transfer-progress",
         TransferProgress {
@@ -506,20 +527,26 @@ pub fn transfer_download(
     let mut child = cmd.spawn().map_err(|e| format!("启动 SSH 失败：{e}"))?;
     let mut stdout = child.stdout.take().ok_or("无法读取")?;
     let destination = dir.join(&name);
+    // Download to a temp file first so a failed transfer cannot truncate
+    // an existing local file.
+    let temp_destination = dir.join(format!(".{name}.robolink-download-{}", std::process::id()));
+    let mut tar_child: Option<Child> = None;
     let mut writer: Box<dyn Write> = if is_dir {
-        let tar = Command::new("tar")
+        let mut tar = Command::new("tar")
             .arg("-C")
             .arg(&dir)
             .arg("-xf")
             .arg("-")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("无法解包：{e}"))?;
-        Box::new(tar.stdin.ok_or("无法解包")?)
+        let stdin = tar.stdin.take().ok_or("无法解包")?;
+        tar_child = Some(tar);
+        Box::new(stdin)
     } else {
-        Box::new(fs::File::create(&destination).map_err(|e| e.to_string())?)
+        Box::new(fs::File::create(&temp_destination).map_err(|e| e.to_string())?)
     };
     let mut buf = vec![0u8; 256 * 1024];
     let mut done = 0u64;
@@ -544,10 +571,24 @@ pub fn transfer_download(
         }
     }
     drop(writer);
-    wait_ssh(child, "下载")?;
-    // Give the local tar a moment to finish writing.
-    if is_dir {
-        thread::sleep(Duration::from_millis(300));
+    let tar_result = wait_tar(tar_child, "解包文件夹");
+    if let Err(e) = wait_ssh(child, "下载") {
+        if !is_dir {
+            let _ = fs::remove_file(&temp_destination);
+        }
+        return Err(e);
+    }
+    if let Err(e) = tar_result {
+        if !is_dir {
+            let _ = fs::remove_file(&temp_destination);
+        }
+        return Err(e);
+    }
+    if !is_dir {
+        fs::rename(&temp_destination, &destination).map_err(|e| {
+            let _ = fs::remove_file(&temp_destination);
+            format!("保存下载文件失败：{e}")
+        })?;
     }
     let _ = app.emit(
         "transfer-progress",
@@ -721,8 +762,10 @@ pub fn forward_start(
 pub fn forward_stop(state: State<'_, AppState>, local_port: u16) -> Result<Vec<Forward>, String> {
     let mut list = FORWARDS.lock().map_err(|_| "状态锁不可用")?;
     if let Some(f) = list.iter().find(|f| f.local_port == local_port).cloned() {
-        if let Ok(target) = ssh::lookup_target(&state, &f.target_id) {
-            let _ = mux(
+        if listening_locally(local_port) {
+            let target = ssh::lookup_target(&state, &f.target_id)
+                .map_err(|e| format!("无法停止端口转发，记录已保留：{e}"))?;
+            mux(
                 &state,
                 &target,
                 "cancel",
@@ -730,7 +773,8 @@ pub fn forward_stop(state: State<'_, AppState>, local_port: u16) -> Result<Vec<F
                     "127.0.0.1:{}:{}:{}",
                     f.local_port, f.remote_host, f.remote_port
                 ),
-            );
+            )
+            .map_err(|e| format!("无法停止端口转发，记录已保留：{e}"))?;
         }
     }
     list.retain(|f| f.local_port != local_port);

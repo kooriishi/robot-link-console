@@ -59,6 +59,7 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
   const [askPassword, setAskPassword] = useState(false)
   const [keyChanged, setKeyChanged] = useState(false)
   const [loggedIn, setLoggedIn] = useState<string>('')
+  const [keyInstalled, setKeyInstalled] = useState<boolean | null>(null)
   const [robotNet, setRobotNet] = useState<RobotNet | null>(null)
   const [staticForm, setStaticForm] = useState({ cidr: '', viaPc: true })
   const [showSettings, setShowSettings] = useState(false)
@@ -158,7 +159,8 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
     catch (e) { if (rawError(e).startsWith(PASSWORD_MARK)) { setAskPassword(true); throw new Error(rawError(e).slice(PASSWORD_MARK.length)) } throw e }
     store.set('robolink-last-user', username); setPassword('')
     onLog(result.via === 'password' ? (result.keyInstalled ? `已用密码登录 ${prepared.target.name}，并装好了 RoboLink 公钥（之后免密）` : `已用密码登录 ${prepared.target.name}，但公钥没装上`) : `已用 RoboLink 密钥登录 ${prepared.target.name}`, result.keyInstalled ? 'ok' : 'warn')
-    setLoggedIn(prepared.target.id); setPick(null); setFind(null)
+    if (prepared.fingerprint) onLog(`机器人 SSH 主机指纹：${prepared.fingerprint}`, 'info')
+    setLoggedIn(prepared.target.id); setKeyInstalled(result.keyInstalled); setPick(null); setFind(null)
     await onConnected(prepared.target.id)
     await loadRobotNet(prepared.target.id)
   })
@@ -171,7 +173,7 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
     } catch (e) { setError(displayError(e)) }
   }
   const connectedId = selected && sshReady ? selected.id : ''
-  const robotId = loggedIn || (selected && sshReady && selected.interface ? selected.id : '')
+  const robotId = loggedIn && selected?.id === loggedIn && sshReady ? loggedIn : (selected && sshReady && selected.interface ? selected.id : '')
   // The robot already has a working SSH channel over this cable: no need to search again.
   const alreadyConnected = !!(selected && sshReady && (selected.id === robotId || (find?.candidates.some(c => c.knownTargetId === selected.id) ?? false)))
   useEffect(() => { setRobotNet(null) }, [robotId])
@@ -180,6 +182,15 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
   const staticParsed = parseCidr(staticForm.cidr)
   const staticOutside = !!(staticParsed && shareParsed && !sameSubnet(staticParsed[0], shareParsed[0], Math.min(staticParsed[1], shareParsed[1])))
   const robotConflicts = robotNet && shareParsed ? robotNet.others.filter(o => { const p = parseCidr(o.cidr); return p && sameSubnet(p[0], shareParsed[0], Math.min(p[1], shareParsed[1])) }) : []
+  const staticProblem = (() => {
+    if (!staticParsed) return staticForm.cidr.trim() ? '固定地址格式应为 192.168.77.50/24' : ''
+    const [ip, prefix] = staticParsed
+    if (prefix < 16 || prefix > 29) return '前缀长度请用 /16 到 /29'
+    const hostBits = ip & (~((0xffffffff << (32 - prefix)) >>> 0) >>> 0)
+    if (hostBits === 0 || hostBits === ((1 << (32 - prefix)) - 1)) return '不能用网络号或广播地址'
+    if (shareParsed && ip === shareParsed[0]) return '不能和电脑的共享地址相同'
+    return ''
+  })()
   const setRobotIpv4 = (mode: 'manual' | 'auto') => step('static', async () => {
     if (!robotId || !robotNet?.connection) return
     const conn = robotNet.connection
@@ -236,10 +247,10 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
       <li className={`wizard-step ${stepState(s5, !!pick)}`}><span className="wizard-icon">{s5 ? <Check size={14}/> : <span className="wizard-num">5</span>}</span><span className="wizard-copy"><strong>SSH 登录并安装公钥</strong>
         {pick && <form className="login-form" onSubmit={e => { e.preventDefault(); void login() }}>
           <small>连接 <b>{pick.ip}</b>{pick.hostname ? `（${pick.hostname}）` : ''}。第一次用密码登录，RoboLink 会把自己的公钥装到机器人上（等同 ssh-copy-id），以后免密。</small>
-          <span className="share-row"><label>用户名<input value={username} onChange={e => setUsername(e.target.value)} autoComplete="off" spellCheck={false}/></label>{askPassword && <label>密码<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="off" placeholder="已装过公钥可留空"/></label>}<button className="button button-primary" type="submit" disabled={!!busy || !username}>{busy === 'login' ? <LoaderCircle className="spin-icon" size={14}/> : <LockKeyhole size={14}/>}登录</button><button className="button button-subtle" type="button" onClick={() => setPick(null)}>取消</button></span>
+          <span className="share-row"><label>用户名<input value={username} onChange={e => setUsername(e.target.value)} autoComplete="off" spellCheck={false}/></label>{askPassword && <label>密码<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="off" placeholder="已装过公钥可留空"/></label>}<button className="button button-primary" type="submit" disabled={!!busy || !username}>{busy === 'login' ? <LoaderCircle className="spin-icon" size={14}/> : <LockKeyhole size={14}/>}登录</button><button className="button button-subtle" type="button" onClick={() => { setPick(null); setPassword('') }}>取消</button></span>
           {keyChanged && <button type="button" className="button button-danger" onClick={() => void login(true)} disabled={!!busy}>确认是同一台，清除旧指纹并连接</button>}
         </form>}
-        {s5 && !pick && <small className="ok-text">已登录{selected && selected.id === robotId ? ` ${selected.name}（${selected.username}@${selected.host}）` : ''}，免密密钥已就绪。</small>}
+        {s5 && !pick && <small className="ok-text">已登录{selected && selected.id === robotId ? ` ${selected.name}（${selected.username}@${selected.host}）` : ''}，{keyInstalled === false ? '，但免密公钥没装上，下次仍需密码。' : '，免密密钥已就绪。'}</small>}
       </span></li>
       <li className={`wizard-step ${robotNet?.method === 'manual' ? 'done' : s5 ? 'running' : 'pending'}`}><span className="wizard-icon">{robotNet?.method === 'manual' ? <Check size={14}/> : <span className="wizard-num">6</span>}</span><span className="wizard-copy"><strong>给机器人配固定 IP<span className="current-badge muted-badge">可选 · 推荐</span></strong>
         {!s5 && <small>登录后可在这里把机器人这个网口改成固定地址，以后插上就能连。</small>}
@@ -250,9 +261,10 @@ export function WiredPanel({ selected, sshReady, active, runPrivileged, onLog, o
           {robotConflicts.length > 0 && <small className="warn-text">注意：机器人的 {robotConflicts.map(o => `${o.device}（${o.cidr}）`).join('、')} 和共享网段 {shareCidr} 重叠，可能导致路由混乱。建议在第 2 步换一个网段。</small>}
           {!robotNet.nm ? <small className="warn-text">机器人上没有 nmcli，无法用这种方式配置固定 IP。</small> : !robotNet.connection ? <small className="warn-text">没找到这个网口对应的 NetworkManager 连接。</small> : <>
             <span className="share-row"><label>固定地址<input value={staticForm.cidr} onChange={e => setStaticForm({ ...staticForm, cidr: e.target.value })} placeholder="192.168.77.50/24" spellCheck={false}/></label><label className="check-label"><input type="checkbox" checked={staticForm.viaPc} onChange={e => setStaticForm({ ...staticForm, viaPc: e.target.checked })}/>经电脑上网（网关/DNS {pcIp || '电脑地址'}）</label></span>
+            {staticProblem && <small className="warn-text">{staticProblem}</small>}
             {staticOutside && <small className="warn-text">这个地址不在电脑的共享网段 {shareCidr} 里，改完后电脑会连不上它，除非把第 2 步的网段改成同一网段。</small>}
             <small>将在机器人上执行：sudo nmcli con mod "{robotNet.connection}" ipv4.method manual ipv4.addresses {staticForm.cidr || '…'}{staticForm.viaPc ? ` ipv4.gateway ${pcIp} ipv4.dns ${pcIp}` : ''}，然后 sudo nmcli con up "{robotNet.connection}"（SSH 会断开几秒，RoboLink 会自动重连）。</small>
-            <span className="share-row"><button className="button button-primary" onClick={() => void setRobotIpv4('manual')} disabled={!!busy || !parseCidr(staticForm.cidr)}>{busy === 'static' ? <LoaderCircle className="spin-icon" size={14}/> : <Pin size={14}/>}设为固定 IP</button>{robotNet.method === 'manual' && <button className="button button-subtle" onClick={() => void setRobotIpv4('auto')} disabled={!!busy}>恢复自动获取（DHCP）</button>}</span>
+            <span className="share-row"><button className="button button-primary" onClick={() => void setRobotIpv4('manual')} disabled={!!busy || !parseCidr(staticForm.cidr) || !!staticProblem}>{busy === 'static' ? <LoaderCircle className="spin-icon" size={14}/> : <Pin size={14}/>}设为固定 IP</button>{robotNet.method === 'manual' && <button className="button button-subtle" onClick={() => void setRobotIpv4('auto')} disabled={!!busy}>恢复自动获取（DHCP）</button>}</span>
           </>}
         </span>}
       </span></li>

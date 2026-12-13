@@ -70,9 +70,12 @@ fn run() -> Result<(), String> {
                 .into_iter()
                 .find(|p| std::path::Path::new(p).is_file())
                 .ok_or("本机没有安装 ufw")?;
-            run_cmd(
+            // Remove the broad rule older versions added, then open only
+            // DHCP (67/udp) and DNS (53/udp) on the shared NIC.
+            let _ = run_cmd(
                 ufw,
                 &[
+                    "delete",
                     "allow",
                     "in",
                     "on",
@@ -80,8 +83,27 @@ fn run() -> Result<(), String> {
                     "comment",
                     "RoboLink shared link",
                 ],
-            )
-            .map(|_| ())
+            );
+            for port in ["67", "53"] {
+                run_cmd(
+                    ufw,
+                    &[
+                        "allow",
+                        "in",
+                        "on",
+                        interface,
+                        "proto",
+                        "udp",
+                        "to",
+                        "any",
+                        "port",
+                        port,
+                        "comment",
+                        "RoboLink shared link",
+                    ],
+                )?;
+            }
+            Ok(())
         }
         _ => Err("不支持的网络助手操作".into()),
     }

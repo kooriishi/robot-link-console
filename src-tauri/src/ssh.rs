@@ -703,7 +703,15 @@ pub(crate) fn ssh_args(state: &AppState, target: &Target, tty: bool, batch: bool
 fn safe_socket_key(target: &Target) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     use std::hash::{Hash, Hasher};
-    target_identity(target).hash(&mut h);
+    // Include the login user and target id so two accounts on the same
+    // host:port never share one SSH control socket.
+    format!(
+        "{}@{}#{}",
+        target.username,
+        target_identity(target),
+        target.id
+    )
+    .hash(&mut h);
     format!("{:016x}", h.finish())
 }
 

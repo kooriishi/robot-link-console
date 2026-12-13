@@ -92,6 +92,7 @@ const TERMINAL_PALETTE = {
 const terminalTheme = (_theme: 'dark' | 'light') => TERMINAL_PALETTE
 const terminalWriterRef: { current: { sessionId: string; write: (data: string) => void; confirmDangerous: () => Promise<void>; cancelDangerous: () => Promise<void>; confirmPaste: () => Promise<void>; cancelPaste: () => Promise<void> } | null } = { current: null }
 const activeTerminalRef = { current: '' }
+const terminalTargetRef = { current: '' }
 const openingTerminalRef = { current: false }
 const terminalOutputQueue = new Map<string, string[]>()
 const terminalExitQueue = new Set<string>()
@@ -166,9 +167,11 @@ export default function RealApp() {
   const log = (text: string, tone: AppLog['tone'] = 'info') => {
     setLogs(items => [{ at: now(), text, tone }, ...items].slice(0, 500))
   }
+  const toastTimerRef = useRef(0)
   const notify = (text: string) => {
     setToast(text)
-    window.setTimeout(() => setToast(''), 3000)
+    window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 3000)
   }
   const toggleTheme = () => setTheme(current => {
     const next = current === 'dark' ? 'light' : 'dark'
@@ -314,7 +317,7 @@ export default function RealApp() {
   const closeActiveTerminal = async () => {
     sudoPasswordRef.current = ''
     const old = sessionId || activeTerminalRef.current
-    activeTerminalRef.current = ''; terminalWriterRef.current = null
+    activeTerminalRef.current = ''; terminalTargetRef.current = ''; terminalWriterRef.current = null
     if (old) { terminalOutputQueue.delete(old); terminalExitQueue.delete(old); await invoke('close_ssh_terminal', { sessionId: old }).catch(() => {}) }
   }
   const selectTarget = async (id: string) => {
@@ -342,7 +345,11 @@ export default function RealApp() {
     const saved = await withBusy(() => invoke<Target>('save_target', { draft }))
     if (saved) {
       const latest = await invoke<Target[]>('list_targets')
-      setTargets(latest); setSelectedId(saved.id); setTargetDialog(false); setKeyStatus(null)
+      setTargets(latest); setTargetDialog(false)
+      // Saving must never leave the previous robot's terminal attached to
+      // the newly selected target.
+      if (saved.id !== selectedId) await selectTarget(saved.id)
+      else setKeyStatus(null)
       const editing = !!targetDraft.id
       log(`${editing ? '已修改' : '已保存'} SSH 目标 ${saved.name} · ${saved.username}@${saved.host}:${saved.port}`)
       if (connectAfterSaveRef.current) { connectAfterSaveRef.current = false; await connectTarget(saved) }
@@ -409,14 +416,15 @@ export default function RealApp() {
   // `quiet` reopens the terminal in the background (auto-recovery) without switching pages.
   const openTerminal = async (explicit?: Target, quiet = false) => {
     const target = explicit ?? selected
-    if (!target) return
-    if (sessionId && !terminalExited && activeTerminalRef.current === sessionId) { if (!quiet) setPage('terminal'); return }
+    if (!target) return ''
+    if (sessionId && !terminalExited && activeTerminalRef.current === sessionId && terminalTargetRef.current === target.id) { if (!quiet) setPage('terminal'); return sessionId }
     await closeActiveTerminal()
     await terminalEventsReadyRef.current
     openingTerminalRef.current = true
     const result = await withBusy(() => invoke<string>('open_ssh_terminal', { targetId: target.id }))
     openingTerminalRef.current = false
-    if (result) { activeTerminalRef.current = result; terminalWriterRef.current = null; setSessionId(result); setTerminalExited(terminalExitQueue.delete(result)); if (!quiet) setPage('terminal'); log(`已打开到 ${target.name} 的 SSH 终端`, 'ok') }
+    if (result) { activeTerminalRef.current = result; terminalTargetRef.current = target.id; terminalWriterRef.current = null; setSessionId(result); setTerminalExited(terminalExitQueue.delete(result)); if (!quiet) setPage('terminal'); log(`已打开到 ${target.name} 的 SSH 终端`, 'ok'); return result }
+    return ''
   }
   const disconnectTerminal = async () => {
     terminalWriterRef.current?.write('\r\n[已断开 SSH 会话]\r\n')
@@ -445,8 +453,20 @@ export default function RealApp() {
   }
   const runInTerminal = async (command: string) => {
     if (!selected) return
-    await openTerminal(selected)
-    window.setTimeout(() => { if (activeTerminalRef.current) void invoke('send_terminal_input', { sessionId: activeTerminalRef.current, data: `${command}\r` }).catch(() => {}) }, 1200)
+    const target = selected
+    const wasReady = readyRef.current && terminalTargetRef.current === target.id
+    const session = await openTerminal(target)
+    if (!session) { setError('终端打开失败，命令未发送'); return }
+    const send = async () => {
+      if (activeTerminalRef.current !== session || terminalTargetRef.current !== target.id) {
+        setError('终端会话已变化，命令未发送，请重新确认')
+        return
+      }
+      try { await invoke('send_terminal_input', { sessionId: session, data: `${command}\r` }) }
+      catch (e) { setError(`命令发送失败：${displayError(e)}`) }
+    }
+    if (wasReady) { await send(); return }
+    showConfirm('在终端运行这条命令？', `终端刚打开，请先确认已经登录到 ${target.name}，再发送：\n\n${command}`, async () => { setConfirm(null); await send() })
   }
   const offerKeyLogin = (target: Target) => setConfirm({ title: '启用免密连接？', description: `RoboLink 会把自己的公钥加到 ${target.name} 的 ~/.ssh/authorized_keys。之后各页面不再依赖终端登录，断线或重启后也能自动连回来。\n\n私钥只保存在本机；随时可以在“设备总览”里关闭。`, run: async () => {
     await invoke<Target>('set_key_login', { targetId: target.id, enabled: true }); await reloadTargets()
@@ -455,7 +475,7 @@ export default function RealApp() {
   const toggleKeyLogin = () => {
     if (!selected) return
     if (!selected.keyLogin) { if (!readyRef.current) { notify('请先连接并登录一次，再启用免密连接'); return } offerKeyLogin(selected); return }
-    setConfirm({ title: '关闭免密连接？', description: `将从 ${selected.name} 的 authorized_keys 里移除 RoboLink 的公钥（开发板不在线时只在本机关闭）。之后需要在终端里登录。`, run: async () => {
+    setConfirm({ title: '关闭免密连接？', description: `将从 ${selected.name} 的 authorized_keys 里移除 RoboLink 的公钥。开发板不在线或移除失败时会保持原状态并报错。之后需要在终端里登录。`, run: async () => {
       expectedDropRef.current = Date.now() + 8000
       await invoke<Target>('set_key_login', { targetId: selected.id, enabled: false }); await reloadTargets()
       setConfirm(null); log(`已关闭 ${selected.name} 的免密连接`, 'warn')
@@ -742,7 +762,7 @@ export default function RealApp() {
         <div className="page-view" hidden={page !== 'desktop'}>{visitedPages.has('desktop') && <DesktopPage target={selected} sshReady={sshReady} active={page === 'desktop'} runPrivileged={runPrivileged} sudoPassword={() => sudoPasswordRef.current} onLog={log} onGoTerminal={() => navPage('terminal')}/>}</div>
         <div className="page-view" hidden={page !== 'terminal'}>{visitedPages.has('terminal') && <TerminalPage key={sessionId} sessionId={sessionId} exited={terminalExited} sshReady={sshReady} target={selected} theme={theme} onConnect={() => { void connectTarget() }} onDisconnect={disconnectTerminal} onRisk={setDangerLine} onPaste={setPastePreview} onError={setError}/>}</div>
         <div className="page-view" hidden={page !== 'logs'}>{visitedPages.has('logs') && <LogsPage logs={logs} onDiagnose={() => { void collectDiagnostics() }} canDiagnose={!!selected && sshReady && !busy} onClear={() => setConfirm({ title: '清空本地诊断记录？', description: '只删除 RoboLink 本机界面中的操作记录，不会影响机器人。', run: async () => { setLogs([]); setConfirm(null) } })}/>}</div>
-        <footer className="footer-note"><ShieldCheck size={14}/>网线经 NetworkManager 共享网口 · SSH 使用独立 known_hosts · RoboLink v0.9.2 <span>·</span><span>{hostInfo?.os ?? 'Linux'}</span></footer>
+        <footer className="footer-note"><ShieldCheck size={14}/>网线经 NetworkManager 共享网口 · SSH 使用独立 known_hosts · RoboLink v0.9.3 <span>·</span><span>{hostInfo?.os ?? 'Linux'}</span></footer>
       </div>
     </main>
     {targetDialog && <TargetDialog value={targetDraft} setValue={setTargetDraft} onClose={() => setTargetDialog(false)} onSubmit={saveTarget} busy={busy}/>}
